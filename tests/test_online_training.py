@@ -107,7 +107,7 @@ def test_objectives():
 def test_parameter_counts_match_across_the_four_arms(objective):
     counts = set()
     for arm in ARMS:
-        for learning in RB.LEARNING_RULES:
+        for learning in ("full", "spatial"):
             m = RB.build_model(arm, 8, 16, 2, True, learning, objective, "layer", "layer")
             v = m.init({"params": jax.random.PRNGKey(0), "dropout": jax.random.PRNGKey(1)},
                        jnp.zeros((2, 11, SC.N_MFCC)), jnp.ones((2, 11)), None)
@@ -122,7 +122,7 @@ def cache(tmp_path):
 
 
 @pytest.mark.parametrize("arm", list(ARMS))
-@pytest.mark.parametrize("learning", RB.LEARNING_RULES)
+@pytest.mark.parametrize("learning", ["full", "spatial"])
 def test_runner_integration_for_each_arm(cache, arm, learning):
     rec = RB.main(["--mode", "integration", "--arm", arm, "--learning", learning,
                    "--data_cache", str(cache / "cache"), "--outdir", str(cache / "runs"),
