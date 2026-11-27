@@ -26,8 +26,13 @@ from s5.online import network as N
 
 ROOT = os.environ.get("RQF_OFFICIAL_ROOT")
 PINNED = "d4bc09aa1c35a37a1e58deac71a85e39f20731e1"
-pytestmark = pytest.mark.skipif(not ROOT, reason="RQF_OFFICIAL_ROOT not set")
 X64 = jax.config.read("jax_enable_x64")
+# The oracle compares a float64 reference against the official float32 layer.
+# With BOTH sides in float32, pole gradients differ by up to 0.45% relative
+# (summation order through near-cancelling terms; measured 2026-11-27), which
+# is recorded in docs/S5_ONLINE_LEARNING.md rather than hidden by a loose tolerance.
+pytestmark = [pytest.mark.skipif(not ROOT, reason="RQF_OFFICIAL_ROOT not set"),
+              pytest.mark.skipif(not X64, reason="float64 reference against official float32")]
 
 MODES = {"none": dict(prospective_input=False, clip_eigs=False),
          "alpha": dict(prospective_input=True, prospective_mode="decay_gain", clip_eigs=True),

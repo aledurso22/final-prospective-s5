@@ -135,7 +135,7 @@ Results:
 | spatial-online vs stop-gradient surrogate | ≤ 3e-15 (float64) |
 | BPTT vs central finite differences (float64) | < 1e-7 relative |
 | two-tap carry vs explicit `h = A h + B+ x_t + B- x_{t-1}` | 1e-12 |
-| **our layer vs the official PyTorch `S5Layer`** (native / αP / P): forward, full-BPTT gradients, TBPTT(1) gradients | all 6 cases within float32 tolerance (`tests/test_online_official_oracle.py`) |
+| **our layer vs the official PyTorch `S5Layer`** (native / αP / P): forward, full-BPTT gradients, TBPTT(1) gradients | all 6 cases, float64 reference vs official float32: < 5e-4 relative (`tests/test_online_official_oracle.py`). With both sides in float32, pole gradients differ by up to 4.5e-3 relative (summation order); recorded, not a tolerance |
 | **Flax training substrate vs the validated reference** (native / αP × full / spatial), float64 | 1e-11; the spatial forward is bitwise equal to the full forward |
 
 Spatial-only is a genuine truncation: pole gradients differ by more than 1e-3
