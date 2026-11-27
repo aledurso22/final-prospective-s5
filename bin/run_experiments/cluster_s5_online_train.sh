@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# FOUR-ARM S5 ONLINE-LEARNING STUDY: TRAINING. FOUR RTX 4090s, one arm per GPU:
-#   native_s5 x {full, spatial},  alpha_p_s5 x {full, spatial}
-# for ONE seed. Refuses to start unless a gate job PASSED at this commit.
+# FOUR-ARM S5 ONLINE-LEARNING STUDY: TRAINING. One RTX 4090 per arm, ONE seed.
+# Default ARMS (4 GPUs): native_s5:full native_s5:spatial alpha_p_s5:full alpha_p_s5:spatial
+# ARMS may name any subset, e.g. the priority pair "native_s5:full native_s5:spatial"
+# (2 GPUs), or selective-temporal-credit diagnostics "native_s5:hybrid:poles"
+# (exact BPTT gradient for the named groups, spatial-only elsewhere; groups
+# poles,B,C,D,glu,norm,input,readout, '+'-joined, optionally L<i>.-qualified).
+# The number of distinct GPU tokens must equal the number of arms.
+# INIT_FROM=<run_dir>:<checkpoint> starts every arm from that checkpoint.
+# Refuses to start unless a gate job PASSED at this commit.
 #
 # PROTOCOL=published   reproduction: published split, training-mode BatchNorm,
 #                      official final LayerNorm, the published objective pairing
@@ -35,8 +41,24 @@ for t in "${TOKENS[@]}"; do
   dup=0; for u in "${UNIQUE[@]:-}"; do [[ "$u" == "$t" ]] && dup=1; done
   [[ "$dup" == 0 ]] && UNIQUE+=("$t")
 done
-[[ "${#UNIQUE[@]}" == 4 && "${#TOKENS[@]}" == 4 ]] || {
-  echo "FAIL: need exactly four distinct GPU tokens, got '${CUDA_VISIBLE_DEVICES:-}'" >&2; exit 1; }
+read -r -a ARMS <<< "${ARMS:-native_s5:full native_s5:spatial alpha_p_s5:full alpha_p_s5:spatial}"
+N_ARMS="${#ARMS[@]}"
+[[ "$N_ARMS" -ge 1 && "${#UNIQUE[@]}" == "$N_ARMS" && "${#TOKENS[@]}" == "$N_ARMS" ]] || {
+  echo "FAIL: need exactly $N_ARMS distinct GPU tokens (one per arm), got '${CUDA_VISIBLE_DEVICES:-}'" >&2; exit 1; }
+for a in "${ARMS[@]}"; do
+  IFS=: read -r arm rule groups <<< "$a"
+  case "$arm" in native_s5|alpha_p_s5) ;; *) echo "FAIL: unknown arm in '$a'" >&2; exit 1;; esac
+  case "$rule" in
+    full|spatial) [[ -z "$groups" ]] || { echo "FAIL: groups only with hybrid: '$a'" >&2; exit 1; };;
+    hybrid) [[ "$groups" =~ ^[A-Za-z0-9_.+]+$ ]] || { echo "FAIL: hybrid needs groups: '$a'" >&2; exit 1; };;
+    *) echo "FAIL: unknown rule in '$a'" >&2; exit 1;;
+  esac
+done
+INIT_FROM="${INIT_FROM:-}"
+if [[ -n "$INIT_FROM" ]]; then
+  [[ -f "${INIT_FROM%:*}/${INIT_FROM##*:}.msgpack" ]] || [[ "${DRY_RUN:-0}" == 1 ]] || {
+    echo "FAIL: INIT_FROM checkpoint not found: $INIT_FROM" >&2; exit 1; }
+fi
 
 PROTOCOL="${PROTOCOL:?set PROTOCOL=published or PROTOCOL=controlled}"
 SEED="${SEED:?set SEED (paper S5 seeds: 0..4)}"
@@ -45,14 +67,17 @@ D_MODEL="${D_MODEL:-64}"; SSM_SIZE="${SSM_SIZE:-64}"; N_LAYERS="${N_LAYERS:-2}"
 EPOCHS="${EPOCHS:-300}"; PATIENCE="${PATIENCE:-20}"
 MAX_EPOCHS_THIS_JOB="${MAX_EPOCHS_THIS_JOB:-}"
 CACHE_ROOT="${CACHE_ROOT:-$PROSPECTIVE_RUNS/s5-online-data}"
+HAS_HYBRID=0; for a in "${ARMS[@]}"; do [[ "$a" == *:hybrid:* ]] && HAS_HYBRID=1; done
 case "$PROTOCOL" in
   published)  SCHEME=published; NORM=batch; OBJ_FULL=pooled_features; OBJ_SPATIAL=per_step
+              [[ "$HAS_HYBRID" == 0 ]] || { echo "FAIL: hybrid arms need one matched objective (PROTOCOL=controlled)" >&2; exit 1; }
               [[ -z "${OBJECTIVE:-}" ]] || { echo "FAIL: PROTOCOL=published fixes the objectives" >&2; exit 1; };;
   controlled) SCHEME=speaker_disjoint; NORM=layer; OBJ_FULL="${OBJECTIVE:-per_step}"; OBJ_SPATIAL="$OBJ_FULL";;
   *) echo "FAIL: unknown PROTOCOL '$PROTOCOL'" >&2; exit 1;;
 esac
 CACHE="$CACHE_ROOT/sc10_mfcc_$SCHEME"
 TAG="$PROTOCOL-${OBJ_FULL}-L$N_LAYERS-w$D_MODEL"
+[[ -z "$INIT_FROM" ]] || TAG="$TAG-cont"
 RUN_ROOT="${RESUME_ROOT:-$PROSPECTIVE_RUNS/s5-online/train-$TAG-seed$SEED-job-$ALLOCATION}"
 if [[ -z "${RESUME_ROOT:-}" ]]; then
   [[ ! -e "$RUN_ROOT" ]] || { echo "FAIL: run root exists: $RUN_ROOT" >&2; exit 1; }
@@ -61,21 +86,23 @@ else
   grep -q "^tag=$TAG$" "$RUN_ROOT/run_metadata.txt" && grep -q "^seed=$SEED$" "$RUN_ROOT/run_metadata.txt" || {
     echo "FAIL: RESUME_ROOT was started with another protocol, shape or seed" >&2; exit 1; }
 fi
-ARMS=(native_s5:full native_s5:spatial alpha_p_s5:full alpha_p_s5:spatial)
+arm_name() { local arm rule groups; IFS=: read -r arm rule groups <<< "$1"
+  if [[ -n "$groups" ]]; then echo "$arm-$rule-${groups//+/_}"; else echo "$arm-$rule"; fi; }
 echo "S5 online training: $TAG seed $SEED, allocation $ALLOCATION, GPUs ${UNIQUE[*]}"
 echo "  cache: $CACHE   output: $RUN_ROOT"
-for i in 0 1 2 3; do
-  IFS=: read -r arm rule <<< "${ARMS[$i]}"
+[[ -z "$INIT_FROM" ]] || echo "  every arm starts from: $INIT_FROM"
+for ((i = 0; i < N_ARMS; i++)); do
+  IFS=: read -r arm rule groups <<< "${ARMS[$i]}"
   [[ "$rule" == full ]] && obj="$OBJ_FULL" || obj="$OBJ_SPATIAL"
-  echo "  GPU ${UNIQUE[$i]}: $arm $rule objective=$obj norm=$NORM"
+  echo "  GPU ${UNIQUE[$i]}: $arm $rule${groups:+ exact=$groups} objective=$obj norm=$NORM"
 done
-if [[ "${DRY_RUN:-0}" == 1 ]]; then echo "DRY_RUN: gate check, then four train workers"; exit 0; fi
+if [[ "${DRY_RUN:-0}" == 1 ]]; then echo "DRY_RUN: gate check, then $N_ARMS train workers"; exit 0; fi
 "$PY" -m experiments.s5_online.report check-gate "$GATE_ROOT" "$EXPECTED_COMMIT"
 
 mkdir -p "$RUN_ROOT"/{logs,status}
 if [[ -z "${RESUME_ROOT:-}" ]]; then
-  printf 'commit=%s\njob=%s\ntag=%s\nseed=%s\nprotocol=%s\ncache=%s\ngate_root=%s\n' \
-    "$EXPECTED_COMMIT" "$ALLOCATION" "$TAG" "$SEED" "$PROTOCOL" "$CACHE" "$GATE_ROOT" > "$RUN_ROOT/run_metadata.txt"
+  printf 'commit=%s\njob=%s\ntag=%s\nseed=%s\nprotocol=%s\ncache=%s\ngate_root=%s\narms=%s\ninit_from=%s\n' \
+    "$EXPECTED_COMMIT" "$ALLOCATION" "$TAG" "$SEED" "$PROTOCOL" "$CACHE" "$GATE_ROOT" "${ARMS[*]}" "$INIT_FROM" > "$RUN_ROOT/run_metadata.txt"
 else
   printf 'resumed_commit=%s\nresumed_job=%s\n' "$EXPECTED_COMMIT" "$ALLOCATION" >> "$RUN_ROOT/run_metadata.txt"
 fi
@@ -86,11 +113,13 @@ cleanup() { for p in "${PIDS[@]:-}"; do kill -TERM "$p" 2>/dev/null || true; don
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-for i in 0 1 2 3; do
-  IFS=: read -r arm rule <<< "${ARMS[$i]}"
+for ((i = 0; i < N_ARMS; i++)); do
+  IFS=: read -r arm rule groups <<< "${ARMS[$i]}"
   [[ "$rule" == full ]] && obj="$OBJ_FULL" || obj="$OBJ_SPATIAL"
-  name="$arm-$rule"; dir="$RUN_ROOT/$name/seed$SEED"; mkdir -p "$dir"
+  name="$(arm_name "${ARMS[$i]}")"; dir="$RUN_ROOT/$name/seed$SEED"; mkdir -p "$dir"
   extra=(); [[ -n "$MAX_EPOCHS_THIS_JOB" ]] && extra=(--max_epochs_this_job "$MAX_EPOCHS_THIS_JOB")
+  [[ "$rule" == hybrid ]] && extra+=(--exact_groups "$groups")
+  [[ -n "$INIT_FROM" ]] && extra+=(--init_from "$INIT_FROM")
   ( export CUDA_VISIBLE_DEVICES="${UNIQUE[$i]}" JAX_PLATFORMS=cuda
     if "$PY" -u -m experiments.gp.rawat_benchmark --mode train --arm "$arm" --learning "$rule" \
          --objective "$obj" --norm "$NORM" --final_norm layer --expect_split_scheme "$SCHEME" \
@@ -107,8 +136,8 @@ for p in "${PIDS[@]}"; do wait "$p" || true; done
 PIDS=()
 echo "==== training summary ($RUN_ROOT)"
 FAILED=0
-for i in 0 1 2 3; do
-  IFS=: read -r arm rule <<< "${ARMS[$i]}"; n="$arm-$rule"
+for ((i = 0; i < N_ARMS; i++)); do
+  n="$(arm_name "${ARMS[$i]}")"
   s="$(cat "$RUN_ROOT/status/$n" 2>/dev/null || echo 'missing')"
   printf '%-22s %s\n' "$n" "$s"; [[ "$s" == PASS ]] || FAILED=1
 done

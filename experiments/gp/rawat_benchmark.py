@@ -99,7 +99,7 @@ def ssm_kwargs(d_model, ssm_size, blocks=HIPPO_BLOCKS, conj_sym=True):
 
 #: Learning rules and objectives (four-arm online-learning study). The
 #: defaults reproduce every earlier run of this runner exactly.
-LEARNING_RULES = ("full", "spatial")
+LEARNING_RULES = ("full", "spatial", "hybrid")
 OBJECTIVES = ("pooled_features", "per_step", "pooled_logits")
 #: the published pairing (official prospective-rqf d4bc09a, train.py)
 PUBLISHED_OBJECTIVE = {"full": "pooled_features", "spatial": "per_step"}
@@ -113,6 +113,9 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
         raise ValueError(f"objective must be one of {OBJECTIVES}")
     if norm not in ("batch", "layer"):
         raise ValueError("norm must be 'batch' or 'layer'")
+    if learning == "hybrid":
+        raise ValueError("hybrid is two models (full + spatial); use build_model "
+                         "with learning='full' and learning='spatial'")
     extra = {} if learning == "full" else {"scan_grad_mode": learning}
     ssm = init_substrate_ssm(arm, physical=SYMMETRIC_REFERENCE,
                              **ssm_kwargs(d_model, ssm_size), **extra)
@@ -271,6 +274,86 @@ def train_step(state, x, y, rng, model, label_smoothing,
     return state, loss, acc, optax.global_norm(grads)
 
 
+#: parameter groups for the selective-temporal-credit diagnostic
+PARAM_GROUPS = {
+    "poles": ("Lambda_re", "Lambda_im", "log_step"),
+    "B": ("B",), "C": ("C",), "D": ("D",),
+    "glu": ("out2",), "norm": ("norm",),
+}
+GLOBAL_GROUPS = ("input", "readout")
+
+
+def _group_of(keys):
+    """(layer index or None, group name) of a parameter path."""
+    if keys[0] == "encoder" and keys[1] == "encoder":
+        return None, "input"
+    if keys[0] != "encoder":
+        return None, "readout"
+    layer = int(keys[1].split("_")[1])
+    for g, names in PARAM_GROUPS.items():
+        if any(n in keys[2:] for n in names):
+            return layer, g
+    raise ValueError(f"unclassified parameter {'/'.join(keys)}")
+
+
+def exact_group_mask(params, spec):
+    """Pytree of bools: True where the EXACT (BPTT) gradient is used.
+
+    spec: "none", "all", or '+'-joined terms ``group`` (every layer) or
+    ``L<i>.group`` (one layer), groups in PARAM_GROUPS or GLOBAL_GROUPS.
+    """
+    terms = [] if spec in ("", "none") else spec.split("+")
+    valid = set(PARAM_GROUPS) | set(GLOBAL_GROUPS)
+    wanted = []
+    for t in terms:
+        layer, _, g = t.rpartition(".")
+        if g not in valid and t != "all":
+            raise ValueError(f"unknown group {t!r}; groups: {sorted(valid)}")
+        if layer and not (layer[0] == "L" and layer[1:].isdigit()):
+            raise ValueError(f"bad layer qualifier in {t!r}; use L<index>.<group>")
+        wanted.append((int(layer[1:]) if layer else None, g))
+    used = set()
+
+    def pick(path, _):
+        keys = tuple(p.key for p in path)
+        layer, g = _group_of(keys)
+        for i, (wl, wg) in enumerate(wanted):
+            if wg == "all" or (wg == g and (wl is None or wl == layer)):
+                used.add(i)
+                return True
+        return False
+    mask = jax.tree_util.tree_map_with_path(pick, params)
+    unused = [terms[i] for i in range(len(terms)) if i not in used]
+    if unused:
+        raise ValueError(f"group terms matched no parameter: {unused}")
+    return mask
+
+
+@partial(jax.jit, static_argnums=(4, 5, 6, 7, 8))
+def hybrid_train_step(state, x, y, rng, model_full, model_spatial,
+                      label_smoothing, objective, exact_groups):
+    """Exact temporal credit for the selected groups, spatial-only elsewhere.
+
+    Both gradients are taken at the same parameters, batch, dropout rng and
+    batch statistics, so the forward values are identical; only the backward
+    paths differ.
+    """
+    def fn(model):
+        return lambda p: loss_and_logits(p, state.batch_stats, model, x, y, rng,
+                                         True, label_smoothing, objective)
+    (loss, (logits, new_bs)), g_full = jax.value_and_grad(
+        fn(model_full), has_aux=True)(state.params)
+    g_sp = jax.grad(lambda p: fn(model_spatial)(p)[0])(state.params)
+    mask = exact_group_mask(state.params, exact_groups)
+    grads = jax.tree_util.tree_map(lambda m, a, b: a if m else b, mask, g_full, g_sp)
+    state = state.apply_gradients(grads=grads)
+    state = state.replace(params=project_response_leaves(state.params))
+    if new_bs is not None:
+        state = state.replace(batch_stats=new_bs)
+    acc = jnp.mean(jnp.argmax(logits, -1) == y)
+    return state, loss, acc, optax.global_norm(grads)
+
+
 @partial(jax.jit, static_argnums=(3, 4))
 def eval_step(params, batch_stats, batch, model, objective="pooled_features"):
     x, y = batch
@@ -304,8 +387,21 @@ def peak_memory_bytes():
 
 
 def model_options(args):
-    return dict(learning=args.learning, objective=args.objective,
+    learning = "full" if args.learning == "hybrid" else args.learning
+    return dict(learning=learning, objective=args.objective,
                 norm=args.norm, final_norm=args.final_norm)
+
+
+def make_step(args, model):
+    """The one update used everywhere: full, spatial or hybrid."""
+    if args.learning != "hybrid":
+        return lambda state, x, y, rng: train_step(
+            state, x, y, rng, model, args.label_smoothing, args.objective)
+    spatial = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers,
+                          training=True, **dict(model_options(args), learning="spatial"))
+    return lambda state, x, y, rng: hybrid_train_step(
+        state, x, y, rng, model, spatial, args.label_smoothing, args.objective,
+        args.exact_groups)
 
 
 def init_everything(args, steps_per_epoch):
@@ -385,7 +481,15 @@ def main(argv=None):
     ap.add_argument("--allow_cpu", action="store_true")
     # four-arm online-learning study; defaults reproduce the earlier runs
     ap.add_argument("--learning", default="full", choices=LEARNING_RULES,
-                    help="full = BPTT; spatial = official TBPTT(1) surrogate")
+                    help="full = BPTT; spatial = official TBPTT(1) surrogate; "
+                         "hybrid = exact gradient for --exact_groups, spatial elsewhere")
+    ap.add_argument("--exact_groups", default="none",
+                    help="hybrid only: '+'-joined groups (poles,B,C,D,glu,norm,"
+                         "input,readout), optionally L<i>.-qualified, or all/none")
+    ap.add_argument("--init_from", default=None,
+                    help="start from this checkpoint's params, batch stats and "
+                         "optimizer state (e.g. continue a spatial-only run "
+                         "under a hybrid rule); recorded in the config")
     ap.add_argument("--objective", default=None, choices=OBJECTIVES,
                     help="default: the published pairing for --learning "
                          "(full -> pooled_features, spatial -> per_step)")
@@ -399,7 +503,11 @@ def main(argv=None):
                     help="refuse a cache whose manifest records another split")
     args = ap.parse_args(argv)
     if args.objective is None:
+        if args.learning == "hybrid":
+            ap.error("--learning hybrid needs an explicit --objective")
         args.objective = PUBLISHED_OBJECTIVE[args.learning]
+    if args.learning != "hybrid" and args.exact_groups != "none":
+        ap.error("--exact_groups is only meaningful with --learning hybrid")
 
     backend = require_gpu(args.allow_cpu)
     jax.config.update("jax_default_matmul_precision", args.matmul_precision)
@@ -416,6 +524,15 @@ def main(argv=None):
     Xtr, Ytr = data["train"]
     steps_per_epoch = Xtr.shape[0] // args.batch
     model, eval_model, state, groups = init_everything(args, steps_per_epoch)
+    if args.learning == "hybrid":
+        exact_group_mask(state.params, args.exact_groups)     # validate the spec now
+    step = make_step(args, model)
+    if args.init_from and not checkpoint_exists(args.run_dir or "", "last"):
+        src_dir, _, name = args.init_from.rpartition(":")
+        state, bs, src_meta = restore_checkpoint(src_dir, name or "best", state,
+                                                 state.batch_stats)
+        state = state.replace(batch_stats=bs)
+        print(f"[*] initialised from {args.init_from} (epoch {src_meta.get('epoch')})")
     n_params = parameter_report(state.params)
     counts = arm_state_counts(args)
 
@@ -426,6 +543,7 @@ def main(argv=None):
                       optimizer_groups=groups,
                       steps_per_epoch=steps_per_epoch,
                       learning=args.learning, objective=args.objective,
+                      exact_groups=args.exact_groups, init_from=args.init_from,
                       norm=args.norm, final_norm=args.final_norm,
                       split_scheme=scheme,
                       physical_coefficients=coefficient_table(),
@@ -480,14 +598,12 @@ def main(argv=None):
                                          args.seed, 0)))
         xb = jnp.asarray(onp.asarray(Xtr[onp.sort(idx)]))
         yb = jnp.asarray(Ytr[onp.sort(idx)])
-        state, loss, acc, gn = train_step(state, xb, yb, rng, model,
-                                          args.label_smoothing, args.objective)
+        state, loss, acc, gn = step(state, xb, yb, rng)
         loss.block_until_ready()
         compile_s = time.time() - t0
         t1 = time.time()
         for _ in range(2):
-            state, loss, acc, gn = train_step(state, xb, yb, rng, model,
-                                              args.label_smoothing, args.objective)
+            state, loss, acc, gn = step(state, xb, yb, rng)
         loss.block_until_ready()
         steady = (time.time() - t1) / 2
         rec = dict(mode="integration", arm=args.arm, loss=float(loss),
@@ -512,8 +628,7 @@ def main(argv=None):
             xb = jnp.asarray(onp.asarray(Xtr[sel]))
             yb = jnp.asarray(Ytr[sel])
             rng, sub = jax.random.split(rng)
-            state, loss, acc, gn = train_step(state, xb, yb, sub, model,
-                                              args.label_smoothing, args.objective)
+            state, loss, acc, gn = step(state, xb, yb, sub)
             tot_loss += float(loss); tot_acc += float(acc); nb += 1
         val = evaluate_split(state.params, state.batch_stats, eval_model,
                              Xva, Yva, args.batch, args.objective)

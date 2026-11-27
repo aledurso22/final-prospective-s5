@@ -119,3 +119,23 @@ def test_train_script_protocol_guards(tmp_path):
     ctl = run(PROTOCOL="controlled", OBJECTIVE="pooled_features")
     assert ctl.returncode == 0 and ctl.stdout.count("objective=pooled_features") == 4
     assert "sc10_mfcc_speaker_disjoint" in ctl.stdout
+
+
+def test_train_script_arm_lists_and_hybrid_guards(tmp_path):
+    path = ROOT / "bin/run_experiments/cluster_s5_online_train.sh"
+    sha = _clean_sha()
+    env = {**os.environ, "EXPECTED_COMMIT": sha, "DRY_RUN": "1", "SLURM_JOB_ID": "4242",
+           "PROSPECTIVE_VENV": sys.prefix, "PROSPECTIVE_RUNS": str(tmp_path),
+           "GATE_ROOT": str(tmp_path / "gate"), "SEED": "0", "PROTOCOL": "controlled"}
+    run = lambda **kw: subprocess.run(["bash", str(path)], cwd=ROOT, env={**env, **kw},
+                                      capture_output=True, text=True)
+    pair = run(ARMS="native_s5:full native_s5:spatial", CUDA_VISIBLE_DEVICES="0,1")
+    assert pair.returncode == 0 and "2 train workers" in pair.stdout
+    assert run(ARMS="native_s5:full native_s5:spatial", CUDA_VISIBLE_DEVICES="0,1,2,3").returncode != 0
+    hyb = run(ARMS="native_s5:hybrid:poles native_s5:hybrid:L1.B+readout", CUDA_VISIBLE_DEVICES="0,1",
+              INIT_FROM="/some/run:best")
+    assert hyb.returncode == 0 and "exact=L1.B+readout" in hyb.stdout and "/some/run:best" in hyb.stdout
+    for bad in ("native_s5:hybrid", "native_s5:full:poles", "gp_rho:full", "native_s5:tbptt"):
+        assert run(ARMS=bad, CUDA_VISIBLE_DEVICES="0").returncode != 0, bad
+    assert run(ARMS="native_s5:hybrid:poles", CUDA_VISIBLE_DEVICES="0",
+               PROTOCOL="published").returncode != 0
