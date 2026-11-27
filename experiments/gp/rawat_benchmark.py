@@ -97,11 +97,49 @@ def ssm_kwargs(d_model, ssm_size, blocks=HIPPO_BLOCKS, conj_sym=True):
                 bidirectional=False)
 
 
-def build_model(arm, d_model, ssm_size, n_layers, training):
+#: Learning rules and objectives (four-arm online-learning study). The
+#: defaults reproduce every earlier run of this runner exactly.
+LEARNING_RULES = ("full", "spatial")
+OBJECTIVES = ("pooled_features", "per_step", "pooled_logits")
+#: the published pairing (official prospective-rqf d4bc09a, train.py)
+PUBLISHED_OBJECTIVE = {"full": "pooled_features", "spatial": "per_step"}
+
+
+def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
+                objective="pooled_features", norm="batch", final_norm="default"):
+    if learning not in LEARNING_RULES:
+        raise ValueError(f"learning must be one of {LEARNING_RULES}")
+    if objective not in OBJECTIVES:
+        raise ValueError(f"objective must be one of {OBJECTIVES}")
+    if norm not in ("batch", "layer"):
+        raise ValueError("norm must be 'batch' or 'layer'")
+    extra = {} if learning == "full" else {"scan_grad_mode": learning}
     ssm = init_substrate_ssm(arm, physical=SYMMETRIC_REFERENCE,
-                             **ssm_kwargs(d_model, ssm_size))
+                             **ssm_kwargs(d_model, ssm_size), **extra)
+    readout = "pooled_features" if objective == "pooled_features" else "per_step"
     return BatchRawatClassifier(ssm=ssm, d_model=d_model, n_layers=n_layers,
-                                d_output=D_OUTPUT, training=training)
+                                d_output=D_OUTPUT, training=training,
+                                batchnorm=(norm == "batch"), readout=readout,
+                                final_norm=final_norm)
+
+
+def objective_loss(logits, y, objective, label_smoothing):
+    """Mean training loss and the evaluation logits for one objective.
+
+    pooled_features: logits (B, C) = head(mean_t f_t)        [published full BPTT]
+    per_step:        logits (B, L, C); mean_t CE(head(f_t))   [published spatial-only]
+    pooled_logits:   logits (B, L, C); CE(mean_t head(f_t))
+    Evaluation for the per-step readouts averages logits over time.
+    """
+    target = optax.smooth_labels(jax.nn.one_hot(y, D_OUTPUT), label_smoothing)
+    if objective == "pooled_features":
+        return optax.softmax_cross_entropy(logits, target).mean(), logits
+    pooled = logits.mean(axis=1)
+    if objective == "per_step":
+        per = optax.softmax_cross_entropy(
+            logits, jnp.broadcast_to(target[:, None, :], logits.shape))
+        return per.mean(), pooled
+    return optax.softmax_cross_entropy(pooled, target).mean(), pooled
 
 
 def make_optimizer(args, steps_per_epoch):
@@ -199,7 +237,7 @@ project_response_leaves = shared_project_response_leaves
 
 
 def loss_and_logits(params, batch_stats, model, x, y, rng, training,
-                    label_smoothing):
+                    label_smoothing, objective="pooled_features"):
     variables = {"params": params}
     if batch_stats is not None:
         variables["batch_stats"] = batch_stats
@@ -212,17 +250,16 @@ def loss_and_logits(params, batch_stats, model, x, y, rng, training,
     else:
         logits = model.apply(variables, x, ts, None)
         new_bs = None
-    onehot = jax.nn.one_hot(y, D_OUTPUT)
-    loss = optax.softmax_cross_entropy(
-        logits, optax.smooth_labels(onehot, label_smoothing)).mean()
+    loss, logits = objective_loss(logits, y, objective, label_smoothing)
     return loss, (logits, new_bs)
 
 
 @partial(jax.jit, static_argnums=(4, 6))
-def train_step(state, x, y, rng, model, label_smoothing, _unused=None):
+def train_step(state, x, y, rng, model, label_smoothing,
+               objective="pooled_features"):
     def fn(p):
         return loss_and_logits(p, state.batch_stats, model, x, y, rng, True,
-                               label_smoothing)
+                               label_smoothing, objective)
     (loss, (logits, new_bs)), grads = jax.value_and_grad(fn, has_aux=True)(
         state.params)
     state = state.apply_gradients(grads=grads)
@@ -234,11 +271,11 @@ def train_step(state, x, y, rng, model, label_smoothing, _unused=None):
     return state, loss, acc, optax.global_norm(grads)
 
 
-@partial(jax.jit, static_argnums=(3,))
-def eval_step(params, batch_stats, batch, model):
+@partial(jax.jit, static_argnums=(3, 4))
+def eval_step(params, batch_stats, batch, model, objective="pooled_features"):
     x, y = batch
     loss, (logits, _) = loss_and_logits(params, batch_stats, model, x, y, None,
-                                        False, 0.0)
+                                        False, 0.0, objective)
     correct = jnp.sum(jnp.argmax(logits, -1) == y)
     # unsmoothed cross entropy, for the declared selection tie-break
     ce = optax.softmax_cross_entropy(
@@ -246,13 +283,14 @@ def eval_step(params, batch_stats, batch, model):
     return correct, ce, y.shape[0]
 
 
-def evaluate_split(params, batch_stats, model, X, Y, batch_size):
+def evaluate_split(params, batch_stats, model, X, Y, batch_size,
+                   objective="pooled_features"):
     n = X.shape[0]
     correct = ce = seen = 0
     for i in range(0, n, batch_size):
         xb = jnp.asarray(onp.asarray(X[i:i + batch_size]))
         yb = jnp.asarray(Y[i:i + batch_size])
-        c, l, m = eval_step(params, batch_stats, (xb, yb), model)
+        c, l, m = eval_step(params, batch_stats, (xb, yb), model, objective)
         correct += int(c); ce += float(l); seen += int(m)
     return dict(accuracy=correct / seen, cross_entropy=ce / seen, n=seen)
 
@@ -265,11 +303,19 @@ def peak_memory_bytes():
         return None
 
 
+def model_options(args):
+    return dict(learning=args.learning, objective=args.objective,
+                norm=args.norm, final_norm=args.final_norm)
+
+
 def init_everything(args, steps_per_epoch):
     model = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers,
-                        training=True)
+                        training=True, **model_options(args))
+    # evaluation never differentiates, so its scan mode is irrelevant; it uses
+    # the same objective (pooling rule) and normalisation as training
     eval_model = build_model(args.arm, args.d_model, args.ssm_size,
-                             args.n_layers, training=False)
+                             args.n_layers, training=False,
+                             **dict(model_options(args), learning="full"))
     dummy = jnp.zeros((2, SC.N_FRAMES, SC.N_MFCC))
     variables = model.init({"params": jax.random.PRNGKey(args.seed),
                             "dropout": jax.random.PRNGKey(args.seed + 1)},
@@ -306,7 +352,7 @@ def arm_state_counts(args):
     return scaled | {"per_layer": per_layer, "n_layers": args.n_layers}
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", default="train",
                     choices=["integration", "train", "evaluate"])
@@ -337,12 +383,36 @@ def main():
                          "never produced as a side effect")
     ap.add_argument("--matmul_precision", default="highest")
     ap.add_argument("--allow_cpu", action="store_true")
-    args = ap.parse_args()
+    # four-arm online-learning study; defaults reproduce the earlier runs
+    ap.add_argument("--learning", default="full", choices=LEARNING_RULES,
+                    help="full = BPTT; spatial = official TBPTT(1) surrogate")
+    ap.add_argument("--objective", default=None, choices=OBJECTIVES,
+                    help="default: the published pairing for --learning "
+                         "(full -> pooled_features, spatial -> per_step)")
+    ap.add_argument("--norm", default="batch", choices=["batch", "layer"],
+                    help="block normalisation; 'batch' (published) is not "
+                         "causal over time, 'layer' is")
+    ap.add_argument("--final_norm", default="default", choices=["default", "layer"],
+                    help="'layer' = the official code's final LayerNorm")
+    ap.add_argument("--expect_split_scheme", default=None,
+                    choices=list(SC.SPLIT_SCHEMES),
+                    help="refuse a cache whose manifest records another split")
+    args = ap.parse_args(argv)
+    if args.objective is None:
+        args.objective = PUBLISHED_OBJECTIVE[args.learning]
 
     backend = require_gpu(args.allow_cpu)
     jax.config.update("jax_default_matmul_precision", args.matmul_precision)
 
-    data, manifest = SC.load(args.data_cache)
+    if args.mode == "evaluate" and args.split == "test":
+        data, manifest = SC.load(args.data_cache)
+    else:
+        # training, integration and validation never open the test arrays
+        data, manifest = SC.load_splits(args.data_cache, ("train", "val"))
+    scheme = manifest.get("split_scheme", "legacy")
+    if args.expect_split_scheme and scheme != args.expect_split_scheme:
+        raise SystemExit(f"REFUSING: cache split scheme is {scheme!r}, "
+                         f"expected {args.expect_split_scheme!r}")
     Xtr, Ytr = data["train"]
     steps_per_epoch = Xtr.shape[0] // args.batch
     model, eval_model, state, groups = init_everything(args, steps_per_epoch)
@@ -355,6 +425,9 @@ def main():
                       backend=backend, params=n_params, state_counts=counts,
                       optimizer_groups=groups,
                       steps_per_epoch=steps_per_epoch,
+                      learning=args.learning, objective=args.objective,
+                      norm=args.norm, final_norm=args.final_norm,
+                      split_scheme=scheme,
                       physical_coefficients=coefficient_table(),
                       data_manifest=dict(
                           counts=manifest["counts"],
@@ -375,7 +448,8 @@ def main():
         state, bs, meta = restore_checkpoint(run_dir, args.checkpoint, state,
                                              state.batch_stats)
         X, Y = data[args.split]
-        res = evaluate_split(state.params, bs, eval_model, X, Y, args.batch)
+        res = evaluate_split(state.params, bs, eval_model, X, Y, args.batch,
+                             args.objective)
         rec = dict(mode="evaluate", split=args.split,
                    checkpoint=args.checkpoint, arm=args.arm,
                    checkpoint_epoch=meta.get("epoch"), **res)
@@ -407,13 +481,13 @@ def main():
         xb = jnp.asarray(onp.asarray(Xtr[onp.sort(idx)]))
         yb = jnp.asarray(Ytr[onp.sort(idx)])
         state, loss, acc, gn = train_step(state, xb, yb, rng, model,
-                                          args.label_smoothing)
+                                          args.label_smoothing, args.objective)
         loss.block_until_ready()
         compile_s = time.time() - t0
         t1 = time.time()
         for _ in range(2):
             state, loss, acc, gn = train_step(state, xb, yb, rng, model,
-                                              args.label_smoothing)
+                                              args.label_smoothing, args.objective)
         loss.block_until_ready()
         steady = (time.time() - t1) / 2
         rec = dict(mode="integration", arm=args.arm, loss=float(loss),
@@ -439,10 +513,10 @@ def main():
             yb = jnp.asarray(Ytr[sel])
             rng, sub = jax.random.split(rng)
             state, loss, acc, gn = train_step(state, xb, yb, sub, model,
-                                              args.label_smoothing)
+                                              args.label_smoothing, args.objective)
             tot_loss += float(loss); tot_acc += float(acc); nb += 1
         val = evaluate_split(state.params, state.batch_stats, eval_model,
-                             Xva, Yva, args.batch)
+                             Xva, Yva, args.batch, args.objective)
         improved = val["accuracy"] > best["accuracy"]
         if improved:
             best = dict(accuracy=val["accuracy"],

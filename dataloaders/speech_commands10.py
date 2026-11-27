@@ -63,8 +63,76 @@ def _sha256_bytes(b):
     return hashlib.sha256(b).hexdigest()
 
 
-def build_splits(root, seed=SPLIT_SEED, fractions=SPLIT_FRACTIONS):
-    """Stratified 70/15/15 file split. Deterministic in `seed` alone."""
+#: split schemes. "legacy" is this module's original split (kept unchanged so
+#: existing caches and results stay valid). "published" is the split the
+#: official prospective-rqf code (d4bc09a, train.py) actually executes, verified
+#: file-for-file against it. "speaker_disjoint" uses the official
+#: validation_list.txt / testing_list.txt, which are speaker-disjoint.
+SPLIT_SCHEMES = ("legacy", "published", "speaker_disjoint")
+
+
+def _published_splits(root, seed, fractions):
+    """Official-code split: one random.Random(seed) shuffles each word bucket in
+    word order; cut at int(0.70 n) and int(0.15 n). Buckets are in sorted path
+    order, as torchaudio's SPEECHCOMMANDS walker yields them."""
+    import random
+    rng = random.Random(seed)
+    splits = {"train": [], "val": [], "test": []}
+    for label, word in enumerate(WORDS):
+        files = sorted(f for f in os.listdir(os.path.join(root, word))
+                       if f.endswith(".wav") and "_nohash_" in f)
+        rng.shuffle(files)
+        n_tr, n_va = int(len(files) * fractions[0]), int(len(files) * fractions[1])
+        for name, part in (("train", files[:n_tr]), ("val", files[n_tr:n_tr + n_va]),
+                           ("test", files[n_tr + n_va:])):
+            splits[name] += [(os.path.join(word, f), label) for f in part]
+    return splits
+
+
+def _speaker_disjoint_splits(root):
+    """Official lists: validation_list.txt / testing_list.txt; train = the rest."""
+    listed = {}
+    for name, fname in (("val", "validation_list.txt"), ("test", "testing_list.txt")):
+        with open(os.path.join(root, fname)) as fh:
+            listed[name] = set(fh.read().split())
+    if listed["val"] & listed["test"]:
+        raise ValueError("official validation and testing lists overlap")
+    splits = {"train": [], "val": [], "test": []}
+    for label, word in enumerate(WORDS):
+        for f in sorted(os.listdir(os.path.join(root, word))):
+            if not f.endswith(".wav"):
+                continue
+            rel = f"{word}/{f}"
+            name = "val" if rel in listed["val"] else "test" if rel in listed["test"] else "train"
+            splits[name].append((os.path.join(word, f), label))
+    return splits
+
+
+def speaker_overlap(splits):
+    spk = {k: {os.path.basename(p).split("_nohash_")[0] for p, _ in v}
+           for k, v in splits.items()}
+    return {"train&val": len(spk["train"] & spk["val"]),
+            "train&test": len(spk["train"] & spk["test"]),
+            "val&test": len(spk["val"] & spk["test"])}
+
+
+def build_splits(root, seed=SPLIT_SEED, fractions=SPLIT_FRACTIONS, scheme="legacy"):
+    """70/15/15 file split. Deterministic in (`scheme`, `seed`)."""
+    if scheme not in SPLIT_SCHEMES:
+        raise ValueError(f"unknown split scheme {scheme!r}; expected {SPLIT_SCHEMES}")
+    for word in WORDS:
+        if not os.path.isdir(os.path.join(root, word)):
+            raise FileNotFoundError(
+                f"expected {os.path.join(root, word)}. Point --data_root at the "
+                f"extracted speech_commands_v0.02 directory.")
+    if scheme == "published":
+        splits = _published_splits(root, seed, fractions)
+    elif scheme == "speaker_disjoint":
+        splits = _speaker_disjoint_splits(root)
+    if scheme != "legacy":
+        for k in splits:
+            splits[k].sort()
+        return splits
     splits = {"train": [], "val": [], "test": []}
     for label, word in enumerate(WORDS):
         d = os.path.join(root, word)
@@ -140,12 +208,13 @@ def _load_wav(torch, torchaudio, path):
     return torch.from_numpy(onp.ascontiguousarray(y[:SAMPLE_RATE]))
 
 
-def prepare(root, cache_dir, seed=SPLIT_SEED, limit=None):
+def prepare(root, cache_dir, seed=SPLIT_SEED, limit=None, scheme="legacy"):
     """Extract features once, write .npy plus an auditable manifest."""
     torch, torchaudio, tf = _mfcc_transform()
     os.makedirs(cache_dir, exist_ok=True)
-    splits = build_splits(root, seed)
+    splits = build_splits(root, seed, scheme=scheme)
     manifest = dict(words=list(WORDS), split_seed=seed,
+                    split_scheme=scheme, speaker_overlap=speaker_overlap(splits),
                     fractions=list(SPLIT_FRACTIONS),
                     mfcc=dict(n_mfcc=N_MFCC, n_fft=N_FFT, hop_length=HOP,
                               n_mels=N_MELS, sample_rate=SAMPLE_RATE),

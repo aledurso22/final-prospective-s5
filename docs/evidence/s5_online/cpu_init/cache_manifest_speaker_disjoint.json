@@ -1,0 +1,40 @@
+{
+  "split_scheme": "speaker_disjoint",
+  "counts": {
+    "train": 30769,
+    "val": 3703,
+    "test": 4074
+  },
+  "speaker_overlap": {
+    "train&val": 0,
+    "train&test": 0,
+    "val&test": 0
+  },
+  "file_list_sha256": {
+    "train": "ffec070ba44fc66ae5b0f5b84398207423d27af39e999d5bc4d1b489ded7a1d8",
+    "val": "dd6d642ed50d9eb0d8f2e1be17867c438eefa2fcb2abc6eeb592a9c1be817d45",
+    "test": "43cf7f154a707ef074a9bc8b949603b1966764f11d26d184c96d020509157a86"
+  },
+  "feature_sha256": {
+    "train": {
+      "x": "7c2b14d688f1ac6ab709b84e80ee2764c29320e0001ebea3111152185f8f889c",
+      "y": "988d606c72cf0d5779b92db651a1172833a37ddf13e072c46e531da0243ca1a4"
+    },
+    "val": {
+      "x": "e175322a0f2ec1369b75c86b04aef957344d8d37abc2d5b63272b053ddf12a16",
+      "y": "a237d81a10b962524e5f5845dc0c17264a2ca79f590f10b9a244ec6406216372"
+    },
+    "test": {
+      "x": "a4f17e6858d970908367debdd5ce0c4541e6f7c297a503373ca80d739dffc0bd",
+      "y": "70baa747ed014e55fa9c3b0bce499d398d867825c79f69c9112c4f8b2ce7b53b"
+    }
+  },
+  "mfcc": {
+    "n_mfcc": 20,
+    "n_fft": 200,
+    "hop_length": 100,
+    "n_mels": 64,
+    "sample_rate": 16000
+  },
+  "torchaudio_version": "2.11.0"
+}

@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# FOUR-ARM S5 ONLINE-LEARNING STUDY: TRAINING. FOUR RTX 4090s, one arm per GPU:
+#   native_s5 x {full, spatial},  alpha_p_s5 x {full, spatial}
+# for ONE seed. Refuses to start unless a gate job PASSED at this commit.
+#
+# PROTOCOL=published   reproduction: published split, training-mode BatchNorm,
+#                      official final LayerNorm, the published objective pairing
+#                      (full -> pooled_features, spatial -> per_step).
+# PROTOCOL=controlled  our evaluation: speaker-disjoint split, causal LayerNorm,
+#                      ONE matched objective for all four arms ($OBJECTIVE).
+# Shapes default to paper Table 2 (width 64, state 64); depth N_LAYERS (2 first).
+# Recipe: AdamW lr 1e-3 wd 1e-4, batch 32, clip 1.0, label smoothing 0.1, cosine
+# to 1e-6 over 300 epochs, early stop after 20 epochs without improved
+# validation accuracy, best-validation checkpoint. The test split is never read.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$HERE/../.." && pwd -P)"
+export PROSPECTIVE_REPO="$REPO_ROOT"
+source "$HERE/cluster_env.sh"
+cd "$REPO_ROOT"
+: "${EXPECTED_COMMIT:?set EXPECTED_COMMIT to the pinned full sha}"
+: "${GATE_ROOT:?set GATE_ROOT to a gate-job directory that PASSED at this commit}"
+[[ "$(git rev-parse HEAD)" == "$EXPECTED_COMMIT" ]] || { echo "FAIL: wrong commit" >&2; exit 1; }
+[[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "FAIL: modified checkout" >&2; exit 1; }
+[[ -x "$PY" ]] || { echo "FAIL: missing Python: $PY" >&2; exit 1; }
+case "${JAX_ENABLE_X64:-0}" in 0|false|False|FALSE|"") ;; *) echo "FAIL: x64 must be off" >&2; exit 1;; esac
+export JAX_ENABLE_X64=0
+unset JAX_PLATFORM_NAME
+ALLOCATION="${SLURM_JOB_ID:-}"
+[[ "$ALLOCATION" =~ ^[0-9]+$ ]] || { echo "FAIL: numeric Slurm job required" >&2; exit 1; }
+IFS=',' read -r -a TOKENS <<< "${CUDA_VISIBLE_DEVICES:-}"
+UNIQUE=()
+for t in "${TOKENS[@]}"; do
+  t="${t//[[:space:]]/}"; [[ -n "$t" ]] || continue
+  dup=0; for u in "${UNIQUE[@]:-}"; do [[ "$u" == "$t" ]] && dup=1; done
+  [[ "$dup" == 0 ]] && UNIQUE+=("$t")
+done
+[[ "${#UNIQUE[@]}" == 4 && "${#TOKENS[@]}" == 4 ]] || {
+  echo "FAIL: need exactly four distinct GPU tokens, got '${CUDA_VISIBLE_DEVICES:-}'" >&2; exit 1; }
+
+PROTOCOL="${PROTOCOL:?set PROTOCOL=published or PROTOCOL=controlled}"
+SEED="${SEED:?set SEED (paper S5 seeds: 0..4)}"
+[[ "$SEED" =~ ^[0-9]+$ ]] || { echo "FAIL: SEED must be a non-negative integer" >&2; exit 1; }
+D_MODEL="${D_MODEL:-64}"; SSM_SIZE="${SSM_SIZE:-64}"; N_LAYERS="${N_LAYERS:-2}"
+EPOCHS="${EPOCHS:-300}"; PATIENCE="${PATIENCE:-20}"
+MAX_EPOCHS_THIS_JOB="${MAX_EPOCHS_THIS_JOB:-}"
+CACHE_ROOT="${CACHE_ROOT:-$PROSPECTIVE_RUNS/s5-online-data}"
+case "$PROTOCOL" in
+  published)  SCHEME=published; NORM=batch; OBJ_FULL=pooled_features; OBJ_SPATIAL=per_step
+              [[ -z "${OBJECTIVE:-}" ]] || { echo "FAIL: PROTOCOL=published fixes the objectives" >&2; exit 1; };;
+  controlled) SCHEME=speaker_disjoint; NORM=layer; OBJ_FULL="${OBJECTIVE:-per_step}"; OBJ_SPATIAL="$OBJ_FULL";;
+  *) echo "FAIL: unknown PROTOCOL '$PROTOCOL'" >&2; exit 1;;
+esac
+CACHE="$CACHE_ROOT/sc10_mfcc_$SCHEME"
+TAG="$PROTOCOL-${OBJ_FULL}-L$N_LAYERS-w$D_MODEL"
+RUN_ROOT="${RESUME_ROOT:-$PROSPECTIVE_RUNS/s5-online/train-$TAG-seed$SEED-job-$ALLOCATION}"
+if [[ -z "${RESUME_ROOT:-}" ]]; then
+  [[ ! -e "$RUN_ROOT" ]] || { echo "FAIL: run root exists: $RUN_ROOT" >&2; exit 1; }
+else
+  [[ -f "$RUN_ROOT/run_metadata.txt" ]] || { echo "FAIL: RESUME_ROOT has no run_metadata.txt" >&2; exit 1; }
+  grep -q "^tag=$TAG$" "$RUN_ROOT/run_metadata.txt" && grep -q "^seed=$SEED$" "$RUN_ROOT/run_metadata.txt" || {
+    echo "FAIL: RESUME_ROOT was started with another protocol, shape or seed" >&2; exit 1; }
+fi
+ARMS=(native_s5:full native_s5:spatial alpha_p_s5:full alpha_p_s5:spatial)
+echo "S5 online training: $TAG seed $SEED, allocation $ALLOCATION, GPUs ${UNIQUE[*]}"
+echo "  cache: $CACHE   output: $RUN_ROOT"
+for i in 0 1 2 3; do
+  IFS=: read -r arm rule <<< "${ARMS[$i]}"
+  [[ "$rule" == full ]] && obj="$OBJ_FULL" || obj="$OBJ_SPATIAL"
+  echo "  GPU ${UNIQUE[$i]}: $arm $rule objective=$obj norm=$NORM"
+done
+if [[ "${DRY_RUN:-0}" == 1 ]]; then echo "DRY_RUN: gate check, then four train workers"; exit 0; fi
+"$PY" -m experiments.s5_online.report check-gate "$GATE_ROOT" "$EXPECTED_COMMIT"
+
+mkdir -p "$RUN_ROOT"/{logs,status}
+if [[ -z "${RESUME_ROOT:-}" ]]; then
+  printf 'commit=%s\njob=%s\ntag=%s\nseed=%s\nprotocol=%s\ncache=%s\ngate_root=%s\n' \
+    "$EXPECTED_COMMIT" "$ALLOCATION" "$TAG" "$SEED" "$PROTOCOL" "$CACHE" "$GATE_ROOT" > "$RUN_ROOT/run_metadata.txt"
+else
+  printf 'resumed_commit=%s\nresumed_job=%s\n' "$EXPECTED_COMMIT" "$ALLOCATION" >> "$RUN_ROOT/run_metadata.txt"
+fi
+export XLA_PYTHON_CLIENT_PREALLOCATE=false
+
+PIDS=()
+cleanup() { for p in "${PIDS[@]:-}"; do kill -TERM "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+for i in 0 1 2 3; do
+  IFS=: read -r arm rule <<< "${ARMS[$i]}"
+  [[ "$rule" == full ]] && obj="$OBJ_FULL" || obj="$OBJ_SPATIAL"
+  name="$arm-$rule"; dir="$RUN_ROOT/$name/seed$SEED"; mkdir -p "$dir"
+  extra=(); [[ -n "$MAX_EPOCHS_THIS_JOB" ]] && extra=(--max_epochs_this_job "$MAX_EPOCHS_THIS_JOB")
+  ( export CUDA_VISIBLE_DEVICES="${UNIQUE[$i]}" JAX_PLATFORMS=cuda
+    if "$PY" -u -m experiments.gp.rawat_benchmark --mode train --arm "$arm" --learning "$rule" \
+         --objective "$obj" --norm "$NORM" --final_norm layer --expect_split_scheme "$SCHEME" \
+         --data_cache "$CACHE" --run_dir "$dir" --seed "$SEED" --d_model "$D_MODEL" \
+         --ssm_size "$SSM_SIZE" --n_layers "$N_LAYERS" --epochs "$EPOCHS" --patience "$PATIENCE" \
+         ${extra[@]+"${extra[@]}"} > "$RUN_ROOT/logs/$name.log" 2>&1; then
+      echo PASS > "$RUN_ROOT/status/$name"
+    else
+      echo "FAIL exit=$?" > "$RUN_ROOT/status/$name"
+    fi ) &
+  PIDS+=("$!")
+done
+for p in "${PIDS[@]}"; do wait "$p" || true; done
+PIDS=()
+echo "==== training summary ($RUN_ROOT)"
+FAILED=0
+for i in 0 1 2 3; do
+  IFS=: read -r arm rule <<< "${ARMS[$i]}"; n="$arm-$rule"
+  s="$(cat "$RUN_ROOT/status/$n" 2>/dev/null || echo 'missing')"
+  printf '%-22s %s\n' "$n" "$s"; [[ "$s" == PASS ]] || FAILED=1
+done
+"$PY" -m experiments.s5_online.report train "$RUN_ROOT" || echo "WARNING: report formatting failed" >&2
+[[ "$FAILED" == 0 ]] || { echo "INCOMPLETE: see $RUN_ROOT/logs" >&2; exit 1; }
+echo "Training finished: $RUN_ROOT"

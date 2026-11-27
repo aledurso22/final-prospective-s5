@@ -1,0 +1,323 @@
+{
+  "rows": [
+    {
+      "arm": "native_s5",
+      "batch": 0,
+      "spatial_vs_full": {
+        "encoder_rest": {
+          "rel_err": 0.36076270416603523,
+          "cosine": 0.9326665967867754,
+          "norm_ratio": 0.936754319749055,
+          "max_abs_err": 0.013524117763154209,
+          "ref_norm": 0.2828759797106768
+        },
+        "input_B": {
+          "rel_err": 0.9752214169311908,
+          "cosine": 0.4568012381969291,
+          "norm_ratio": 0.05714615783446585,
+          "max_abs_err": 0.018499225960113108,
+          "ref_norm": 0.2062811803750629
+        },
+        "output_CD": {
+          "rel_err": 0.22746580143491943,
+          "cosine": 0.9737861011109837,
+          "norm_ratio": 0.973538029829001,
+          "max_abs_err": 0.006755984853953123,
+          "ref_norm": 0.13266367690279993
+        },
+        "poles": {
+          "rel_err": 0.9730451638119864,
+          "cosine": 0.7954907893922747,
+          "norm_ratio": 0.034161368690670775,
+          "max_abs_err": 0.025160337827401236,
+          "ref_norm": 0.04305725304135225
+        },
+        "readout_head": {
+          "rel_err": 3.167644849184585e-07,
+          "cosine": 0.9999999999999502,
+          "norm_ratio": 0.9999999938994873,
+          "max_abs_err": 2.7474015951156616e-08,
+          "ref_norm": 0.9050353466470227
+        },
+        "all": {
+          "rel_err": 0.23604299720592983,
+          "cosine": 0.9717429162342601,
+          "norm_ratio": 0.9709736429263564,
+          "max_abs_err": 0.025160337827401236,
+          "ref_norm": 0.9803638621264752
+        }
+      }
+    },
+    {
+      "arm": "native_s5",
+      "batch": 1,
+      "spatial_vs_full": {
+        "encoder_rest": {
+          "rel_err": 0.2742388179897668,
+          "cosine": 0.9619260474175979,
+          "norm_ratio": 0.984479317532315,
+          "max_abs_err": 0.009896243922412395,
+          "ref_norm": 0.29863400224032904
+        },
+        "input_B": {
+          "rel_err": 0.9751146909526962,
+          "cosine": 0.40548168887290664,
+          "norm_ratio": 0.06597607695611214,
+          "max_abs_err": 0.015000630519352853,
+          "ref_norm": 0.16784254740665228
+        },
+        "output_CD": {
+          "rel_err": 0.18186793033302537,
+          "cosine": 0.9835629420665553,
+          "norm_ratio": 1.0052886201971947,
+          "max_abs_err": 0.007278733188286424,
+          "ref_norm": 0.12695262095095428
+        },
+        "poles": {
+          "rel_err": 0.9715433674819953,
+          "cosine": 0.82558765971741,
+          "norm_ratio": 0.034707454644653496,
+          "max_abs_err": 0.01360377570381388,
+          "ref_norm": 0.032310105966022885
+        },
+        "readout_head": {
+          "rel_err": 2.6368537665496966e-07,
+          "cosine": 0.9999999999999655,
+          "norm_ratio": 0.999999985333524,
+          "max_abs_err": 2.9802322387695312e-08,
+          "ref_norm": 1.0307783078575707
+        },
+        "all": {
+          "rel_err": 0.171024535758931,
+          "cosine": 0.9852677876287922,
+          "norm_ratio": 0.9866838280561622,
+          "max_abs_err": 0.015000630519352853,
+          "ref_norm": 1.094083277853016
+        }
+      }
+    },
+    {
+      "arm": "native_s5",
+      "batch": 2,
+      "spatial_vs_full": {
+        "encoder_rest": {
+          "rel_err": 0.3599724700407621,
+          "cosine": 0.9330809591492548,
+          "norm_ratio": 0.9479219670038619,
+          "max_abs_err": 0.01342958543682471,
+          "ref_norm": 0.23770856172199045
+        },
+        "input_B": {
+          "rel_err": 0.9779687947658204,
+          "cosine": 0.4175114194049564,
+          "norm_ratio": 0.055933282802018466,
+          "max_abs_err": 0.017016383004374802,
+          "ref_norm": 0.1785051744954145
+        },
+        "output_CD": {
+          "rel_err": 0.22223768907831273,
+          "cosine": 0.975017955571435,
+          "norm_ratio": 0.9820609757736835,
+          "max_abs_err": 0.006205704528838396,
+          "ref_norm": 0.12039179845929449
+        },
+        "poles": {
+          "rel_err": 0.9736565156079812,
+          "cosine": 0.6741989651924117,
+          "norm_ratio": 0.03972969481567107,
+          "max_abs_err": 0.013819551473716274,
+          "ref_norm": 0.02812499608183304
+        },
+        "readout_head": {
+          "rel_err": 2.930683338172293e-07,
+          "cosine": 0.9999999999999573,
+          "norm_ratio": 0.9999999915704808,
+          "max_abs_err": 2.60770320892334e-08,
+          "ref_norm": 0.8390511864387745
+        },
+        "all": {
+          "rel_err": 0.22048476152304244,
+          "cosine": 0.9753904632094669,
+          "norm_ratio": 0.9756833520119732,
+          "max_abs_err": 0.017016383004374802,
+          "ref_norm": 0.8986999230236739
+        }
+      }
+    },
+    {
+      "arm": "alpha_p_s5",
+      "batch": 0,
+      "spatial_vs_full": {
+        "encoder_rest": {
+          "rel_err": 0.17285310111944122,
+          "cosine": 0.9849485375716305,
+          "norm_ratio": 0.9862962137572383,
+          "max_abs_err": 0.006262688897550106,
+          "ref_norm": 0.2688285191937528
+        },
+        "input_B": {
+          "rel_err": 0.9706707003381526,
+          "cosine": 0.41379243992078396,
+          "norm_ratio": 0.07700498197355667,
+          "max_abs_err": 0.00889192643808201,
+          "ref_norm": 0.09753881306112332
+        },
+        "output_CD": {
+          "rel_err": 0.10109180852780418,
+          "cosine": 0.9948856698049421,
+          "norm_ratio": 0.9990148022380636,
+          "max_abs_err": 0.0014011688763275743,
+          "ref_norm": 0.06698798737688151
+        },
+        "poles": {
+          "rel_err": 0.9603898265240942,
+          "cosine": 0.5848204781481064,
+          "norm_ratio": 0.07065745871520356,
+          "max_abs_err": 0.008429073728621006,
+          "ref_norm": 0.02114397790260763
+        },
+        "readout_head": {
+          "rel_err": 2.5175749717091875e-07,
+          "cosine": 0.9999999999999686,
+          "norm_ratio": 0.9999999945387079,
+          "max_abs_err": 2.2351741790771484e-08,
+          "ref_norm": 0.8855129132885536
+        },
+        "all": {
+          "rel_err": 0.11532115134914295,
+          "cosine": 0.9933282747892299,
+          "norm_ratio": 0.9931566815512598,
+          "max_abs_err": 0.00889192643808201,
+          "ref_norm": 0.9331935333254358
+        }
+      }
+    },
+    {
+      "arm": "alpha_p_s5",
+      "batch": 1,
+      "spatial_vs_full": {
+        "encoder_rest": {
+          "rel_err": 0.13020721779456976,
+          "cosine": 0.9915556752341618,
+          "norm_ratio": 1.0032422767451663,
+          "max_abs_err": 0.005096137523651123,
+          "ref_norm": 0.2969151523784326
+        },
+        "input_B": {
+          "rel_err": 0.9662002544630958,
+          "cosine": 0.38973607781298886,
+          "norm_ratio": 0.09743975201739669,
+          "max_abs_err": 0.009094855457078665,
+          "ref_norm": 0.08575815379491149
+        },
+        "output_CD": {
+          "rel_err": 0.08798151812541784,
+          "cosine": 0.9961690956717474,
+          "norm_ratio": 1.0058445648138543,
+          "max_abs_err": 0.0019672565977089107,
+          "ref_norm": 0.0720823966217787
+        },
+        "poles": {
+          "rel_err": 0.9702085126555858,
+          "cosine": 0.34683281017248097,
+          "norm_ratio": 0.09864426039327812,
+          "max_abs_err": 0.006953766365768388,
+          "ref_norm": 0.019457871201058796
+        },
+        "readout_head": {
+          "rel_err": 2.088404588653408e-07,
+          "cosine": 0.9999999999999785,
+          "norm_ratio": 0.9999999811660536,
+          "max_abs_err": 2.60770320892334e-08,
+          "ref_norm": 1.0202441962322193
+        },
+        "all": {
+          "rel_err": 0.08756810796234309,
+          "cosine": 0.9961588248494013,
+          "norm_ratio": 0.996918994202146,
+          "max_abs_err": 0.009094855457078665,
+          "ref_norm": 1.0686373422514128
+        }
+      }
+    },
+    {
+      "arm": "alpha_p_s5",
+      "batch": 2,
+      "spatial_vs_full": {
+        "encoder_rest": {
+          "rel_err": 0.17116518277013426,
+          "cosine": 0.9852727514210329,
+          "norm_ratio": 0.993013196208374,
+          "max_abs_err": 0.0048833610489964485,
+          "ref_norm": 0.22629691823095868
+        },
+        "input_B": {
+          "rel_err": 0.9756156762919598,
+          "cosine": 0.36407298164344654,
+          "norm_ratio": 0.07359908644911509,
+          "max_abs_err": 0.00774561103025917,
+          "ref_norm": 0.08544633287064532
+        },
+        "output_CD": {
+          "rel_err": 0.11043343672604361,
+          "cosine": 0.9938894908585506,
+          "norm_ratio": 0.9973339046249251,
+          "max_abs_err": 0.0019855517894029617,
+          "ref_norm": 0.06065689502896815
+        },
+        "poles": {
+          "rel_err": 0.9824376506265076,
+          "cosine": 0.25058065828992326,
+          "norm_ratio": 0.08332515411280221,
+          "max_abs_err": 0.006864224968012422,
+          "ref_norm": 0.017649574773035685
+        },
+        "readout_head": {
+          "rel_err": 2.393775464581061e-07,
+          "cosine": 0.9999999999999716,
+          "norm_ratio": 1.0000000105092561,
+          "max_abs_err": 1.862645149230957e-08,
+          "ref_norm": 0.8238934775176723
+        },
+        "all": {
+          "rel_err": 0.10892450771217599,
+          "cosine": 0.9940500806522199,
+          "norm_ratio": 0.9943835848115288,
+          "max_abs_err": 0.00774561103025917,
+          "ref_norm": 0.8609893145110789
+        }
+      }
+    }
+  ],
+  "objective": "pooled_features",
+  "norm": "batch",
+  "final_norm": "layer",
+  "split_scheme": "published",
+  "note": "dropout rng fixed and shared; parameters at initialization",
+  "meta": {
+    "commit": "da1bcc84ccba41903af51d556df91e407ffd62df",
+    "jax": "0.11.1",
+    "backend": "cpu",
+    "device": "cpu",
+    "host": "admins-MacBook-Pro-2",
+    "x64": false,
+    "slurm_job": null,
+    "mode": "gradients",
+    "argv": {
+      "mode": "gradients",
+      "out": "/private/tmp/claude-503/-Users-alessandrodurso-Documents-final-prospective-s5/f08d9b4e-bc1a-46b5-aea7-efe3b0f7b85f/scratchpad/probe/g_published_pooled_features.json",
+      "data_cache": "/Users/alessandrodurso/Documents/rqf-data/s5-online-caches/sc10_mfcc_published",
+      "objective": "pooled_features",
+      "matched": false,
+      "norm": "batch",
+      "final_norm": "layer",
+      "d_model": 64,
+      "ssm_size": 64,
+      "n_layers": 2,
+      "batch": 32,
+      "lengths": "161,322,644,1288,2576",
+      "n_batches": 3,
+      "require_gpu": false
+    }
+  }
+}

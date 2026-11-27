@@ -46,6 +46,15 @@ class RawatClassifier(nn.Module):
     batchnorm: bool = True
     bn_momentum: float = 0.95
     step_rescale: float = 1.0
+    #: "pooled_features" (original): head(mean_t proj(norm(x_t))) -> (d_output,)
+    #: "per_step": head applied at every step -> (L, d_output); the objective
+    #: decides how logits are pooled or averaged.
+    readout: str = "pooled_features"
+    #: "default" keeps the original choice (BatchNorm iff batchnorm);
+    #: "layer" is the official code's final LayerNorm (S5Encoder.final_norm).
+    #: The submodule keeps its name `readout_norm`, so parameter trees and
+    #: existing checkpoints are unchanged.
+    final_norm: str = "default"
 
     def setup(self):
         self.encoder = StackedEncoderModel(
@@ -54,10 +63,14 @@ class RawatClassifier(nn.Module):
             training=self.training, prenorm=self.prenorm,
             batchnorm=self.batchnorm, bn_momentum=self.bn_momentum,
             step_rescale=self.step_rescale)
+        if self.readout not in ("pooled_features", "per_step"):
+            raise ValueError(f"unknown readout {self.readout!r}")
+        if self.final_norm not in ("default", "layer"):
+            raise ValueError(f"unknown final_norm {self.final_norm!r}")
         self.readout_norm = (
             nn.BatchNorm(use_running_average=not self.training,
                          momentum=self.bn_momentum, axis_name="batch")
-            if self.batchnorm else nn.LayerNorm())
+            if self.batchnorm and self.final_norm == "default" else nn.LayerNorm())
         self.readout_proj = nn.Dense(self.readout_width)
         self.mlp_in = nn.Dense(self.mlp_hidden)
         self.mlp_out = nn.Dense(self.d_output)
@@ -68,6 +81,9 @@ class RawatClassifier(nn.Module):
         x = self.encoder(x, integration_timesteps)      # (L, d_model)
         x = self.readout_norm(x)
         x = self.readout_proj(x)                        # (L, 64)
+        if self.readout == "per_step":
+            x = self.drop(nn.gelu(self.mlp_in(x)))
+            return self.mlp_out(x)                      # (L, d_output)
         x = (masked_meanpool(x, lengths) if lengths is not None
              else np.mean(x, axis=0))                   # (64,)
         x = nn.gelu(self.mlp_in(x))

@@ -223,6 +223,30 @@ def diagonal_scan_drive(a_bar, drive, reset_mask=None):
     return hs
 
 
+SCAN_GRAD_MODES = ("full", "spatial")
+_SPATIAL_RESPONSES = ("one_tap", "alpha_p_two_tap")
+
+
+def spatial_scan(c, input_sequence, two_tap):
+    """States with exact forward values and one-step (spatial-only) gradients.
+
+    h = sg(scan) + (rebuild - sg(rebuild)), rebuild = A sg(h_{k-1}) + drive_k,
+    with the delayed tap reading sg(x_{k-1}). Matches the official TBPTT(1)
+    construction; validated in tests/test_online_training.py.
+    """
+    sg = jax.lax.stop_gradient
+    if two_tap:
+        prev = np.concatenate([np.zeros_like(input_sequence[:1]), input_sequence[:-1]], 0)
+        drive = (jax.vmap(lambda u: c["B_plus"] @ u)(input_sequence)
+                 + jax.vmap(lambda u: c["B_minus"] @ u)(sg(prev)))
+    else:
+        drive = jax.vmap(lambda u: c["B_bar"] @ u)(input_sequence)
+    hs = sg(diagonal_scan_drive(c["A_bar"], drive))
+    h_prev = np.concatenate([np.zeros_like(hs[:1]), hs[:-1]], 0)
+    rebuild = c["A_bar"] * h_prev + drive
+    return hs + (rebuild - sg(rebuild))
+
+
 class SubstrateSSM(S5SSM):
     """S5SSM with a selectable input gain and recurrent response law.
 
@@ -236,6 +260,13 @@ class SubstrateSSM(S5SSM):
     prospective_horizon: float = 5.0
     #: initialization for the gp_rho / gp_rho_frozen response
     rho_init: float = RHO_INIT_RECALL
+    #: "full" (BPTT, the default and the only mode of every earlier study) or
+    #: "spatial": the official TBPTT(1) spatial-only surrogate. Forward values
+    #: are unchanged; gradients see the previous state and the delayed input
+    #: tap as constants, so only the within-step chain through depth and the
+    #: one-step coefficient gradients remain (prospective-rqf d4bc09a,
+    #: S5Layer._scan_prospective). one_tap and alpha_p_two_tap only.
+    scan_grad_mode: str = "full"
 
     def setup(self):
         super().setup()
@@ -505,6 +536,11 @@ class SubstrateSSM(S5SSM):
             raise ValueError(
                 f"response {self.response!r} does not accept a block carry z0; "
                 f"refusing to discard it silently")
+        if self.scan_grad_mode not in SCAN_GRAD_MODES:
+            raise ValueError(f"scan_grad_mode must be one of {SCAN_GRAD_MODES}")
+        if self.scan_grad_mode != "full" and self.response not in _SPATIAL_RESPONSES:
+            raise ValueError(f"scan_grad_mode={self.scan_grad_mode!r} is implemented "
+                             f"for {_SPATIAL_RESPONSES} only, not {self.response!r}")
         c = self.coefficients()
         Du = jax.vmap(lambda u: self.D * u)(input_sequence)
 
@@ -596,11 +632,16 @@ class SubstrateSSM(S5SSM):
                             self.conj_sym)
             return ys + Du
 
-        if self.response == "alpha_p_two_tap":
+        if self.scan_grad_mode == "spatial":
+            if reset_mask is not None:
+                raise ValueError("spatial scan_grad_mode does not support reset_mask")
+            hs = spatial_scan(c, input_sequence, self.response == "alpha_p_two_tap")
+        elif self.response == "alpha_p_two_tap":
             drive = two_tap_drive(c["B_plus"], c["B_minus"], input_sequence)
+            hs = diagonal_scan_drive(c["A_bar"], drive, reset_mask)
         else:
             drive = jax.vmap(lambda u: c["B_bar"] @ u)(input_sequence)
-        hs = diagonal_scan_drive(c["A_bar"], drive, reset_mask)
+            hs = diagonal_scan_drive(c["A_bar"], drive, reset_mask)
         if self.conj_sym:
             ys = jax.vmap(lambda h: 2 * (self.C_tilde @ h).real)(hs)
         else:
