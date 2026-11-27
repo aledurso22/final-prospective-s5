@@ -197,3 +197,53 @@ counts. Nothing has been launched.
   `PROTOCOL=published|controlled`, `SEED`, `N_LAYERS` (2 first, then 6) and,
   for the controlled protocol, `OBJECTIVE`. It refuses to start unless
   `GATE_ROOT/GATE` is PASS at the same commit.
+
+## 8. Checkpoints for the temporal-credit diagnostic
+
+Status on 2026-11-27: **no checkpoint of this study exists yet.** Nothing has been
+launched, because the gate must pass first. The older checkpoints elsewhere do not
+qualify:
+- the raw-audio three-arm runs are bidirectional, so they are not causal;
+- the earlier Rawat MFCC runs used the legacy split, training-mode BatchNorm and
+  10-epoch development budgets;
+- no spatial-only (layer-local) checkpoint was ever trained.
+
+Priority after the gate: one native-S5 BPTT checkpoint and one native-S5
+spatial-only checkpoint, on 2 GPUs:
+- `PROTOCOL=controlled`: speaker-disjoint split, causal LayerNorm, matched
+  `per_step` objective;
+- `ARMS="native_s5:full native_s5:spatial"`.
+
+**Hybrid rule** (the diagnostic). `--learning hybrid --exact_groups G` takes the
+exact BPTT gradient for the groups G and the spatial-only gradient for every other
+group, both at the same forward pass, dropout key and batch statistics.
+- Groups: `poles` (Λ, log Δ), `B`, `C`, `D`, `glu`, `norm`, `input`, `readout`.
+- They are '+'-joined and can be layer-qualified, e.g. `L1.poles`.
+- `--init_from RUN:best` continues from a checkpoint, e.g. resuming the spatial-only
+  run under a hybrid rule.
+- In the launcher, an arm list such as
+  `ARMS="native_s5:hybrid:poles native_s5:hybrid:B native_s5:hybrid:L0.poles native_s5:hybrid:L1.poles"`
+  needs one GPU per arm.
+- Cost: two backward passes per step.
+
+Two caveats:
+- This restores the exact gradient *of a parameter group*, with all temporal paths
+  through every layer. Restoring temporal paths *through a chosen layer's
+  recurrence* is a different intervention, a per-layer scan mode; it is not
+  implemented yet.
+- With `--init_from`, the optimizer state and step counter continue, so the cosine
+  schedule resumes where the source run stopped.
+
+**Package.** `python -m experiments.s5_online.package_checkpoint --run_dir RUN --out PKG
+--data_root SPEECH_COMMANDS_DIR` writes:
+- weights with optimizer state and batch statistics;
+- architecture and preprocessing JSON;
+- a fixed 128-example validation batch with its cache indices and wav file names,
+  checked against the split digest;
+- reference evaluation logits;
+- full and spatial-only reference gradients on that batch, with per-group norms and
+  cosines;
+- SHA256SUMS.
+
+A test confirms that an independent reload reproduces the logits bit for bit. No
+test-split data is included.

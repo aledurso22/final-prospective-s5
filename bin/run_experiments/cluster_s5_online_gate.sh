@@ -73,7 +73,7 @@ step data env JAX_PLATFORMS=cpu "$PY" -u -m experiments.s5_online.prepare_caches
 step pytest-x64 gpu env JAX_ENABLE_X64=1 "$PY" -m pytest -q -p no:cacheprovider \
   tests/test_online_gradients.py tests/test_online_training.py
 step pytest-x32 gpu env JAX_ENABLE_X64=0 "$PY" -m pytest -q -p no:cacheprovider \
-  tests/test_online_gradients.py tests/test_online_training.py
+  tests/test_online_gradients.py tests/test_online_training.py tests/test_online_hybrid.py
 step gradcheck-x64 gpu env JAX_ENABLE_X64=1 "$PY" -u -m experiments.s5_online.probe gradcheck \
   --require_gpu --out "$RUN_ROOT/probe/gradcheck_x64.json"
 step gradcheck-x32 gpu env JAX_ENABLE_X64=0 "$PY" -u -m experiments.s5_online.probe gradcheck \
