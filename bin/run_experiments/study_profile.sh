@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# RESOURCE PROFILING (one otherwise idle GPU; trains nothing). Run after the gate.
+#   GPU=<index> EXPECTED_COMMIT=<sha> bash bin/run_experiments/study_profile.sh
+# Per training step (batch 32, T=161, per_step): compiled temporary memory,
+# synchronised step time, throughput, and T in {161, 322, 644} scaling for the
+# transport rules (incl. the streaming exact rule), TSS (reverse mode, streaming
+# structured RTRL), single-layer structured S5, and the S5 arms; plus the
+# logical persistent-storage table and the MFCC input statistics.
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/study_common.sh"
+study_require_commit
+: "${GPU:?set GPU to one device index}"
+ROOT="$STUDY_RUNS/profile-$(date +%Y%m%d-%H%M%S)-${SLURM_JOB_ID:-nojob}"
+mkdir -p "$ROOT"/{logs,status,probe}
+study_metadata "$ROOT" "resource profiling, GPU $GPU"
+export CUDA_VISIBLE_DEVICES="$GPU" JAX_PLATFORMS=cuda JAX_ENABLE_X64=0
+echo "profile -> $ROOT (GPU $GPU)"
+study_step "$ROOT" resources "$PY" -u -m experiments.transport.probe resources --require_gpu \
+  --out "$ROOT/probe/resources_gpu.json"
+study_step "$ROOT" inputs env JAX_PLATFORMS=cpu JAX_ENABLE_X64=1 "$PY" -u -m experiments.transport.probe inputs \
+  --cache "$DISJOINT" --out "$ROOT/probe/inputs.json"
+for s in "$ROOT"/status/*; do printf '%-20s %s\n' "$(basename "$s")" "$(cat "$s")"; done
+echo "profile root=$ROOT"

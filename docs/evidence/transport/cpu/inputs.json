@@ -1,0 +1,89 @@
+{
+  "cache": "/Users/alessandrodurso/Documents/rqf-data/s5-online-caches/sc10_mfcc_speaker_disjoint",
+  "sample_sequences": 2000,
+  "lines": 12,
+  "frame_spacing_ms": 10,
+  "frames": {
+    "fraction_repeated_constant_frames": 0.03258125,
+    "fraction_sequences_with_constant_padding": 0.206,
+    "c0_quantiles_first_frame": [
+      -1.4405212998390198,
+      -0.7707424163818359,
+      0.37400958538055473
+    ],
+    "c0_quantiles_all": [
+      -1.2143880605697632,
+      -0.08475658297538757,
+      1.4153127789497377
+    ],
+    "exact_zero_frames": 0
+  },
+  "disc": {
+    "scale": [
+      24.12931526739811,
+      26.847473111899177,
+      20.84949930169916,
+      23.33765966170877,
+      22.5918481508702,
+      20.198035966999164,
+      19.643196525230252,
+      21.281955096055462,
+      21.3031889813329,
+      18.080476487832602,
+      21.369048838080523,
+      19.29464499825556
+    ],
+    "raw_radius_quantiles": {
+      "0": 0.0029013832278883744,
+      "0.001": 0.09559091484606154,
+      "0.01": 0.2968661789845563,
+      "0.1": 0.9081698444759471,
+      "0.5": 2.588454527974488,
+      "0.9": 5.600794495179995,
+      "0.99": 9.166279288168441,
+      "0.999": 12.22532557573666,
+      "1": 20.772218204479234
+    },
+    "raw_fraction_outside_unit_disc": 0.8830046583850931,
+    "scaled_radius_quantiles": {
+      "0": 0.00012024308173421424,
+      "0.001": 0.004458614558871209,
+      "0.01": 0.013860232292625391,
+      "0.1": 0.04245120666218175,
+      "0.5": 0.12071218967868813,
+      "0.9": 0.26201574756692136,
+      "0.99": 0.4267339147975876,
+      "0.999": 0.5678506363254143,
+      "1": 0.9755602762163391
+    },
+    "val_saturation_fraction": 0.0,
+    "corr_radius_with_c0": 0.5971403097167401,
+    "courant_range_observed": [
+      0.32415043182072606,
+      0.9916390418634845
+    ]
+  },
+  "launch_angle": {
+    "rule": "chi = atan2(Y_0, X_0) of the line's first projected frame (scale invariant: identical under both maps)",
+    "first_frame_radius_over_median_quantiles": {
+      "0": 0.0035501927395969004,
+      ".001": 0.033169708908035944,
+      ".01": 0.11222937589084013,
+      ".5": 0.9104552904242775
+    },
+    "min_first_frame_raw_radius": 0.00918951247199175,
+    "exact_zero_first_frames": 0
+  },
+  "memory_span": {
+    "definition": "frames after an input perturbation at t0=40 until the line's feature sensitivity falls below 1% of its peak (real disc-mapped sequences, native clock)",
+    "frames_quantiles": {
+      "min": 20,
+      ".5": 24.0,
+      "max": 29
+    },
+    "ms_median": 240.0,
+    "nominal": "12 cells / c with c in [0.316, 1]: 12-38 frames (120-380 ms); neutral 18.2 frames",
+    "sequence": "161 frames = 1.0 s at a 10 ms hop"
+  },
+  "passed": true
+}

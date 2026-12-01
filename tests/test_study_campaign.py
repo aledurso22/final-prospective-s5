@@ -1,0 +1,92 @@
+"""Campaign tooling: arm grammar, group presets, launcher guards, summaries.
+
+    JAX_PLATFORMS=cpu python -m pytest tests/test_study_campaign.py -q
+"""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from experiments.gp import rawat_benchmark as RB
+from experiments.transport import arms as AR
+from experiments.transport import summarize as SUM
+from tests import synthetic_sc10_cache as SYN
+
+ROOT = Path(__file__).resolve().parents[1]
+GROUPS = ("g1-pilot-shallow", "g2-pilot-s5", "g3-shallow-controls", "g4-matched-reference")
+
+
+def _group(name):
+    out = subprocess.run(["bash", "-c", f'source bin/run_experiments/study_common.sh >/dev/null; group_arms {name}'],
+                         cwd=ROOT, capture_output=True, text=True,
+                         env={**os.environ, "STUDY_RUNS": "/tmp", "STUDY_TMP": "/tmp/study-tmp-test"})
+    return out.stdout.split()
+
+
+def test_arm_grammar():
+    assert AR.parse("transport:online:12")["flags"][:8] == [
+        "--arm", "transport", "--learning", "online", "--lines", "12", "--input_map", "disc"]
+    assert AR.parse("native_s5:full@L1")["name"] == "native_s5-full-L1"
+    assert AR.parse("alpha_p_s5:spatial", n_layers=2)["name"] == "alpha_p_s5-spatial-L2"
+    assert "--n_layers" in AR.parse("native_s5:structured")["flags"]
+    for bad in ("transport:spatial:12", "tss:full:10", "native_s5:structured@L2", "gp_rho:full",
+                "transport:online:0", "tss:rtrl", "native_s5:online"):
+        with pytest.raises(ValueError):
+            AR.parse(bad)
+
+
+def test_group_presets_are_valid_and_cover_the_campaign():
+    seen = []
+    for g in GROUPS:
+        arms = _group(g)
+        assert 1 <= len(arms) <= 4, g
+        names = [AR.parse(a)["name"] for a in arms]
+        assert len(set(names)) == len(names)
+        seen += arms
+    for must in ("transport:online:12", "transport:full:12", "transport:current:12", "tss:rtrl:109",
+                 "tss:spatial:109", "native_s5:full", "native_s5:spatial", "native_s5:structured",
+                 "alpha_p_s5:full", "alpha_p_s5:spatial"):
+        assert must in seen, must
+
+
+def _clean_sha():
+    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT, text=True).strip():
+        pytest.skip("scripts refuse a modified checkout; run after committing")
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+
+
+def test_train_launcher_guards(tmp_path):
+    env = {**os.environ, "EXPECTED_COMMIT": _clean_sha(), "DRY_RUN": "1", "STUDY_VENV": sys.prefix,
+           "STUDY_RUNS": str(tmp_path), "STUDY_TMP": str(tmp_path / "tmp"), "SEED": "0",
+           "GATE_ROOT": str(tmp_path / "gate")}
+    run = lambda **kw: subprocess.run(["bash", "bin/run_experiments/study_train.sh"], cwd=ROOT,
+                                      env={**env, **kw}, capture_output=True, text=True)
+    ok = run(GROUP="g1-pilot-shallow", GPUS="0 1 2 3")
+    assert ok.returncode == 0, ok.stderr
+    assert "GPU 3: tss:rtrl:109" in ok.stdout and "GPU 0: transport:online:12" in ok.stdout
+    assert run(GROUP="g1-pilot-shallow", GPUS="0 1 2").returncode != 0
+    assert run(GROUP="g1-pilot-shallow", GPUS="0 1 1 2").returncode != 0
+    assert run(GROUP="nope", GPUS="0").returncode != 0
+    assert run(GROUP="x", ARMS="tss:rtrl:5 tss:rtrl:6 tss:rtrl:7 tss:rtrl:8 tss:rtrl:9",
+               GPUS="0 1 2 3 4").returncode != 0
+    assert run(GROUP="x", ARMS="transport:spatial:3", GPUS="0").returncode != 0
+    custom = run(GROUP="extra", ARMS="tss:rtrl:5 native_s5:full@L1", GPUS="2 3")
+    assert custom.returncode == 0 and "GPU 3: native_s5:full@L1" in custom.stdout
+
+
+def test_summary_from_a_real_runner_group(tmp_path):
+    SYN.build(str(tmp_path / "cache"), n_train=48, n_val=24, n_test=24)
+    root = tmp_path / "train-g-seed0"
+    for spec in ("transport:online:3", "tss:rtrl:4"):
+        flags = [f for f in AR.parse(spec)["flags"] if f not in ("--expect_split_scheme", "speaker_disjoint")]
+        RB.main(["--mode", "train", "--data_cache", str(tmp_path / "cache"), "--run_dir",
+                 str(root / AR.parse(spec)["name"]), "--batch", "8", "--epochs", "3",
+                 "--allow_cpu", *flags])
+    rows = SUM.main([str(root)])
+    assert len(rows) == 2 and all(r["epochs_run"] == 3 for r in rows)
+    assert all(r["train_seconds_total"] > 0 and r["storage"] for r in rows)
+    s = json.loads((root / "summary.json").read_text())
+    assert "equal_compute" in s["rows"][0] and (root / "curves.csv").exists()

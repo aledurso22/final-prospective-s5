@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Shared settings of the transport / TSS / S5 campaign on ONE node (pgi15-gpu9).
+# SOURCE this. Works inside an interactive allocation or an sbatch job; never
+# submits anything itself. Paths can be overridden from the environment.
+set -euo pipefail
+STUDY_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STUDY_REPO="$(cd "$STUDY_HERE/../.." && pwd -P)"
+: "${STUDY_VENV:=$STUDY_REPO/.venv}"
+: "${STUDY_RUNS:=/Users/durso/s5-runs/transport-study}"
+: "${CACHE_ROOT:=/Local/durso/s5-caches}"
+: "${DATA_ROOT:=/Local/datasets/GSC}"
+: "${STUDY_TMP:=/Local/durso/tmp}"
+PY="$STUDY_VENV/bin/python"
+DISJOINT="$CACHE_ROOT/sc10_mfcc_speaker_disjoint"
+export PYTHONPATH="$STUDY_REPO" XLA_PYTHON_CLIENT_PREALLOCATE=false
+export XLA_FLAGS="--xla_gpu_deterministic_ops=true" WANDB_MODE=offline
+unset JAX_PLATFORM_NAME
+mkdir -p "$STUDY_TMP" "$STUDY_RUNS"
+export TMPDIR="$STUDY_TMP" JAX_COMPILATION_CACHE_DIR="$STUDY_TMP/jax-cache"
+
+# The campaign, in groups of at most four concurrent runs (one GPU each).
+group_arms() {   # group_arms NAME -> its arms (empty for an unknown name)
+  case "$1" in
+    g1-pilot-shallow)     echo "transport:online:12 transport:full:12 transport:current:12 tss:rtrl:109";;
+    g2-pilot-s5)          echo "native_s5:full alpha_p_s5:full alpha_p_s5:spatial native_s5:spatial";;
+    g3-shallow-controls)  echo "tss:spatial:109 native_s5:structured native_s5:full@L1 tss:rtrl:10";;
+    g4-matched-reference) echo "transport:online:20 tss:rtrl:177 native_s5:spatial@L1 transport:online:12:unit_circle";;
+  esac
+}
+ALL_ARMS="$(group_arms g1-pilot-shallow) $(group_arms g2-pilot-s5) $(group_arms g3-shallow-controls) $(group_arms g4-matched-reference)"
+
+study_require_commit() {
+  : "${EXPECTED_COMMIT:?set EXPECTED_COMMIT to the full validated sha}"
+  [[ "$(git -C "$STUDY_REPO" rev-parse HEAD)" == "$EXPECTED_COMMIT" ]] || {
+    echo "FAIL: checkout is not $EXPECTED_COMMIT" >&2; exit 1; }
+  [[ -z "$(git -C "$STUDY_REPO" status --porcelain --untracked-files=no)" ]] || {
+    echo "FAIL: modified checkout" >&2; exit 1; }
+  [[ -x "$PY" ]] || { echo "FAIL: missing interpreter $PY (create the venv first)" >&2; exit 1; }
+}
+
+study_step() {   # study_step ROOT NAME COMMAND...  -> ROOT/status/NAME = PASS | FAIL exit=N
+  local root="$1" name="$2"; shift 2
+  echo "[$(date +%H:%M:%S)] $name"
+  if "$@" > "$root/logs/$name.log" 2>&1; then echo PASS > "$root/status/$name"
+  else echo "FAIL exit=$?" > "$root/status/$name"; fi
+}
+
+study_metadata() {   # study_metadata ROOT PURPOSE
+  {
+    echo "commit=$EXPECTED_COMMIT"
+    echo "host=$(hostname)"
+    echo "slurm_job=${SLURM_JOB_ID:-none}"
+    echo "date_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "purpose=$2"
+    echo "cache_root=$CACHE_ROOT"
+  } > "$1/run_metadata.txt"
+  nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv > "$1/gpu.csv" 2>&1 || true
+  "$PY" -c 'import jax,jaxlib,flax,optax,numpy,torch,torchaudio;print(jax.__version__,jaxlib.__version__,flax.__version__,optax.__version__,numpy.__version__,torch.__version__,torchaudio.__version__)' > "$1/versions.txt" 2>&1 || true
+}

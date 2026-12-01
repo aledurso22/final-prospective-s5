@@ -2,6 +2,7 @@
 
     python -m experiments.transport.probe validate  --out OUT.json [--cache DIR] [--require_gpu]
     python -m experiments.transport.probe resources --out OUT.json [--require_gpu]
+    python -m experiments.transport.probe inputs    --out OUT.json --cache DIR
 
 validate   records the measured errors (not pass/fail only), in the precision of
            the process (JAX_ENABLE_X64): oracle parity with the original C++ when
@@ -28,8 +29,10 @@ import jax.numpy as jnp
 import numpy as np
 
 from experiments.gp import rawat_benchmark as RB
+from s5.structured import rtrl as SR
 from s5.transport import line as TL
 from s5.transport import model as TM
+from s5.tss import model as TSSM
 
 X64 = jax.config.read("jax_enable_x64")
 DT = jnp.float64 if X64 else jnp.float32
@@ -158,17 +161,97 @@ def real_section(cache):
                 steering_grad_norm=float(jnp.linalg.norm(g["full"]["steering"])))
 
 
+def _real(cache, B):
+    X = np.load(os.path.join(cache, "train_x.npy"), mmap_mode="r")
+    Y = np.load(os.path.join(cache, "train_y.npy"), mmap_mode="r")
+    return jnp.asarray(np.asarray(X[:B]), DT), jnp.asarray(np.asarray(Y[:B]))
+
+
+def _ad(model, p, x, y):
+    lg = model.apply({"params": p}, x, jnp.ones(x.shape[:2]), None)
+    return RB.objective_loss(lg, y, "per_step", 0.1)[0]
+
+
+def structured_section(cache):
+    """Structured exact forward sensitivities (TSS, single-layer native S5) vs
+    reverse mode of the same flax forward map; TSS spatial vs exact."""
+    x, y = (_real(cache, 8) if cache else
+            (jax.random.normal(jax.random.PRNGKey(0), (8, 161, 20), DT), jnp.arange(8) % 10))
+    rows = []
+    for cells in (10, 109):
+        m = TSSM.BatchTSSClassifier(cells=cells, training=False)
+        ms = TSSM.BatchTSSClassifier(cells=cells, training=False, rule="spatial")
+        p = jax.tree_util.tree_map(lambda a: a.astype(DT), m.init(
+            {"params": jax.random.PRNGKey(cells)}, x[:1], jnp.ones((1, 161)), None)["params"])
+        g = jax.grad(lambda q: _ad(m, q, x, y))(p)
+        gs = jax.grad(lambda q: _ad(ms, q, x, y))(p)
+        _, gr, gp = SR.batch_grad(SR.tss_problem(), SR.tss_split, p, x, y)
+        e = SR.tss_join(gr, gp)
+        rows.append(dict(model=f"tss P{cells}", structured_vs_reverse_all=_rel(e, g),
+                         **{f"structured_vs_reverse_{k}": _rel(e["tss"][k], g["tss"][k])
+                            for k in ("log_tau", "omega", "W")},
+                         spatial_vs_exact_memory=_rel(gs["tss"], g["tss"])))
+    kw = dict(learning="full", objective="per_step", norm="layer", final_norm="layer")
+    m = RB.build_model("native_s5", 64, 64, 1, False, **kw)
+    p = jax.tree_util.tree_map(lambda a: a.astype(DT), m.init(
+        {"params": jax.random.PRNGKey(1), "dropout": jax.random.PRNGKey(2)}, x[:1],
+        jnp.ones((1, 161)), None)["params"])
+    g = jax.grad(lambda q: _ad(m, q, x, y))(p)
+    _, gr, gp = SR.batch_grad(SR.s5_native_problem(p), SR.s5_split, p, x, y)
+    seq = g["encoder"]["layers_0"]["seq"]
+    rows.append(dict(model="native_s5 64/64/1 fixed input",
+                     **{f"structured_vs_reverse_{k}": _rel(gr[k], seq[k])
+                        for k in ("Lambda_re", "Lambda_im", "log_step", "B")},
+                     structured_vs_reverse_C=_rel(gp["C"], seq["C"]),
+                     structured_vs_reverse_readout=_rel({k: gp[k] for k in SR.READOUT},
+                                                        {k: g[k] for k in SR.READOUT})))
+    return rows
+
+
+def maps_section(cache):
+    """Exact online vs BPTT for the transport bank under BOTH sensory maps."""
+    if not cache:
+        return dict(skipped="needs --cache")
+    x, y = _real(cache, 16)
+    out = {}
+    for input_map in TL.INPUT_MAPS:
+        U = 12
+        P = np.asarray(TM.make_projection(input_map, 0, U, 20, jnp.float64))
+        scale = None
+        if input_map == "disc":
+            Xtr = np.load(os.path.join(cache, "train_x.npy"), mmap_mode="r")
+            scale = tuple(float(v) for v in TL.disc_scale(Xtr, P))
+        mk = lambda r: TM.BatchTransportClassifier(lines=U, rule=r, training=False,
+                                                   input_map=input_map, disc_scale=scale)
+        p = jax.tree_util.tree_map(lambda a: a.astype(DT), mk("full").init(
+            {"params": jax.random.PRNGKey(1)}, x[:1], jnp.ones((1, 161)), None)["params"])
+        g = {r: jax.grad(lambda q: _ad(mk(r), q, x, y))(p) for r in TL.RULES}
+        out[input_map] = dict(online_vs_full_all=_rel(g["online"], g["full"]),
+                              online_vs_full_steering=_rel(g["online"]["steering"], g["full"]["steering"]),
+                              current_vs_full_steering=_rel(g["current"]["steering"], g["full"]["steering"]))
+    return out
+
+
 def validate(args):
     out = dict(precision="float64" if X64 else "float32", backend=jax.default_backend(),
                jax=jax.__version__, tolerance=TOL)
     out["oracle"] = oracle_section()
     out["classifier"], out["streaming"] = classifier_section()
+    out["structured"] = structured_section(args.cache)
+    out["maps"] = maps_section(args.cache)
     if args.cache:
         out["real_batch"] = real_section(args.cache)
     fails = [r for r in out["classifier"] if r["online_vs_full_all"] > TOL]
     fails += [r for r in out["streaming"] if r["grad_rel_err"] > TOL]
     if "real_batch" in out and out["real_batch"]["online_vs_full_all"] > TOL:
         fails.append(out["real_batch"])
+    stol = 1e-10 if X64 else 3e-3     # float32: stream vs parallel scan, see tests
+    for r in out["structured"]:
+        if max(v for k, v in r.items() if k.startswith("structured_vs")) > stol:
+            fails.append(r)
+    for k, r in (out["maps"] if isinstance(out["maps"], dict) else {}).items():
+        if isinstance(r, dict) and r.get("online_vs_full_all", 0) > TOL:
+            fails.append({k: r})
     for g in out["oracle"].get("gradients", []):
         if max(g["online_vs_rule1"], g["full_vs_rule3_bptt"], g["full_vs_scalar_ad"],
                g["current_vs_rule2"]) > 1e-12 * max(1., g["grad_max"]):
@@ -221,6 +304,54 @@ def _streaming_step(U, B=32, T=161):
     return step, st, x, y, sum(int(a.size) for a in jax.tree_util.tree_leaves(v["params"]))
 
 
+def _tss_step(P, rule, B=32, T=161):
+    import optax
+    m = TSSM.BatchTSSClassifier(cells=P, rule=rule)
+    x = jax.random.normal(jax.random.PRNGKey(0), (B, T, 20), jnp.float32)
+    y = jnp.arange(B) % 10
+    v = m.init({"params": jax.random.PRNGKey(1), "dropout": jax.random.PRNGKey(2)},
+               x[:2], jnp.ones((2, T)), None)
+    st = RB.TrainState.create(apply_fn=m.apply, params=v["params"], tx=optax.adamw(1e-3))
+
+    def step(st, x, y, rng):
+        g = jax.grad(lambda p: RB.loss_and_logits(p, None, m, x, y, rng, True, 0.1, "per_step")[0])(
+            st.params)
+        return st.apply_gradients(grads=g)
+    return step, st, x, y, sum(int(a.size) for a in jax.tree_util.tree_leaves(v["params"]))
+
+
+def _engine_step(kind, size, B=32, T=161):
+    """Training step whose gradient comes from the streaming structured engine
+    (dropout off: the engine's readout is deterministic)."""
+    import optax
+    x = jax.random.normal(jax.random.PRNGKey(0), (B, T, 20), jnp.float32)
+    y = jnp.arange(B) % 10
+    if kind == "tss":
+        m = TSSM.BatchTSSClassifier(cells=size, training=False)
+    else:
+        m = RB.build_model("native_s5", 64, size, 1, False, learning="full",
+                           objective="per_step", norm="layer", final_norm="layer")
+    v = m.init({"params": jax.random.PRNGKey(1), "dropout": jax.random.PRNGKey(2)},
+               x[:2], jnp.ones((2, T)), None)
+    st = RB.TrainState.create(apply_fn=m.apply, params=v["params"], tx=optax.adamw(1e-3))
+
+    def step(st, x, y, rng):
+        p = st.params
+        if kind == "tss":
+            _, gr, gp = SR.batch_grad(SR.tss_problem(), SR.tss_split, p, x, y)
+            g = SR.tss_join(gr, gp)
+        else:
+            _, gr, gp = SR.batch_grad(SR.s5_native_problem(p), SR.s5_split, p, x, y)
+            g = jax.tree_util.tree_map(jnp.zeros_like, p)
+            g = {**g, **{k: gp[k] for k in SR.READOUT}}
+            enc = dict(g["encoder"]); l0 = dict(enc["layers_0"]); seq = dict(l0["seq"])
+            seq.update({k: gr[k] for k in ("Lambda_re", "Lambda_im", "log_step", "B")},
+                       C=gp["C"], D=gp["D"])
+            l0.update(seq=seq, out2=gp["out2"]); enc["layers_0"] = l0; g["encoder"] = enc
+        return st.apply_gradients(grads=g)
+    return step, st, x, y, sum(int(a.size) for a in jax.tree_util.tree_leaves(v["params"]))
+
+
 def _measure(builder, reps=5):
     step, st, x, y, n = builder()
     rng = jax.random.PRNGKey(3)
@@ -247,6 +378,11 @@ def resources(args):
         for rule in TL.RULES:
             arms.append((f"transport U{U} {rule}", lambda U=U, rule=rule: _arm_step("transport", rule, U)))
         arms.append((f"transport U{U} online-streaming", lambda U=U: _streaming_step(U)))
+    for P in (10, 109):
+        for rule in TSSM.RULES:
+            arms.append((f"tss P{P} {rule} (reverse mode)", lambda P=P, rule=rule: _tss_step(P, rule)))
+        arms.append((f"tss P{P} rtrl-streaming", lambda P=P: _engine_step("tss", P)))
+    arms.append(("native_s5 64/64/1 structured-streaming", lambda: _engine_step("s5", 64)))
     for arm in ("native_s5", "alpha_p_s5"):
         for L in (1, 2):
             for rule in ("full", "spatial"):
@@ -259,22 +395,109 @@ def resources(args):
         print(name, json.dumps(out["rows"][name]), flush=True)
     scaling = {}
     for T in (161, 322, 644):
-        for name, b in [("transport U20 full", lambda T=T: _arm_step("transport", "full", 20, T=T)),
+        for name, b in [("tss P109 rtrl (reverse mode)", lambda T=T: _tss_step(109, "rtrl", T=T)),
+                        ("tss P109 rtrl-streaming", lambda T=T: _engine_step("tss", 109, T=T)),
+                        ("native_s5 64/64/1 structured-streaming", lambda T=T: _engine_step("s5", 64, T=T)),("transport U20 full", lambda T=T: _arm_step("transport", "full", 20, T=T)),
                         ("transport U20 online", lambda T=T: _arm_step("transport", "online", 20, T=T)),
                         ("transport U20 online-streaming", lambda T=T: _streaming_step(20, T=T)),
                         ("native_s5 64/64/2 full", lambda T=T: _arm_step("native_s5", "full", T=T))]:
             scaling[f"{name} T{T}"] = _measure(b, reps=2)
             print(name, T, json.dumps(scaling[f"{name} T{T}"]), flush=True)
     out["sequence_length_scaling"] = scaling
-    out["storage_scalars_per_sequence"] = {f"U{U} {r}": TM.storage_scalars(U, r)
-                                           for U in (12, 20) for r in TL.RULES}
+    out["storage_scalars_per_sequence"] = storage_table()
+    out["passed"] = True
+    return out
+
+
+def storage_table():
+    """Logical persistent real scalars per sequence of each online learner, and the
+    forward state of the BPTT/spatial arms (their tape is implementation memory)."""
+    t = {}
+    for U in (12, 20):
+        for r in TL.RULES:
+            t[f"transport U{U} {r}"] = TM.storage_scalars(U, r)
+    for P in (10, 109, 177):
+        t[f"tss P{P} rtrl"] = SR.persistent_scalars(P, 20, 2)
+        t[f"tss P{P} spatial"] = dict(state=2 * P, total=2 * P)
+    t["native_s5 64/64/1 structured"] = SR.persistent_scalars(32, 64, 3)
+    for L in (1, 2):
+        t[f"native_s5 64/64/{L} forward state"] = dict(state=64 * L, total=64 * L)
+        t[f"alpha_p_s5 64/64/{L} forward state"] = dict(state=64 * L, delayed_input=64 * L,
+                                                        total=128 * L)
+    return t
+
+
+def inputs(args):
+    """MFCC projection statistics of both sensory maps, the launch angle under
+    leading silence, and the effective memory span of a transport line."""
+    Xtr = np.load(os.path.join(args.cache, "train_x.npy"), mmap_mode="r")
+    Xva = np.load(os.path.join(args.cache, "val_x.npy"), mmap_mode="r")
+    rng = np.random.default_rng(0)
+    x = np.asarray(Xtr[np.sort(rng.choice(Xtr.shape[0], 2000, replace=False))], np.float64)
+    U = 12
+    out = dict(cache=args.cache, sample_sequences=2000, lines=U, frame_spacing_ms=10,
+               frames=int(x.shape[1]))
+    c0 = x[..., 0]
+    Pd = np.asarray(TM.make_projection("disc", 0, U, 20, jnp.float64))
+    scale = TL.disc_scale(Xtr, Pd)
+    v = np.einsum("uan,btn->btua", Pd, x)
+    rad = np.sqrt((v * v).sum(-1))
+    srad = rad / scale
+    q = [0, .001, .01, .1, .5, .9, .99, .999, 1]
+    out["disc"] = dict(
+        scale=scale.tolist(),
+        raw_radius_quantiles=dict(zip(map(str, q), np.quantile(rad, q).tolist())),
+        raw_fraction_outside_unit_disc=float((rad > 1).mean()),
+        scaled_radius_quantiles=dict(zip(map(str, q), np.quantile(srad, q).tolist())),
+        val_saturation_fraction=TL.saturation_fraction(Xva, Pd, scale),
+        corr_radius_with_c0=float(np.corrcoef(srad.mean(-1).ravel(), c0.ravel())[0, 1]),
+        courant_range_observed=[float((1 - .52 * srad.max()) / 1.52), float((1 + .52 * srad.max()) / 1.52)])
+    same = np.abs(np.diff(x, axis=1)).max(-1) < 1e-6
+    out["frames"] = dict(
+        fraction_repeated_constant_frames=float(same.mean()),
+        fraction_sequences_with_constant_padding=float(same.any(1).mean()),
+        c0_quantiles_first_frame=np.quantile(c0[:, 0], [.1, .5, .9]).tolist(),
+        c0_quantiles_all=np.quantile(c0, [.1, .5, .9]).tolist(),
+        exact_zero_frames=int((np.abs(x).max(-1) == 0).sum()))
+    first = rad[:, 0] / np.median(rad)
+    out["launch_angle"] = dict(
+        rule="chi = atan2(Y_0, X_0) of the line's first projected frame (scale invariant: "
+             "identical under both maps)",
+        first_frame_radius_over_median_quantiles=dict(zip(["0", ".001", ".01", ".5"],
+                                                          np.quantile(first, [0, .001, .01, .5]).tolist())),
+        min_first_frame_raw_radius=float(rad[:, 0].min()),
+        exact_zero_first_frames=int((rad[:, 0] == 0).sum()))
+    # memory span: |dR_t / d(X, Y)_t0| of each line on real disc-mapped sequences
+    t0 = 40
+    theta = TL.init_theta(jax.random.PRNGKey(1), U, jnp.float64)
+    spans = []
+    for seq in x[:16]:
+        X, Y = TL.project(jnp.asarray(seq), jnp.asarray(Pd), "disc", scale)
+        def feat_of(dx):
+            Xp = X.at[t0].add(dx[0]); Yp = Y.at[t0].add(dx[1])
+            return TL.run(theta, Xp, Yp, 2)[0]
+        J = jax.jacfwd(feat_of)(jnp.zeros((2, U)))                 # (T, U, 24, 2, U)
+        J = jnp.einsum("tujav,uv->tua", J, jnp.eye(U))
+        n = jnp.sqrt((J ** 2).sum(-1))                             # (T, U)
+        n = n / n.max(0)
+        spans.append([int(jnp.max(jnp.where(n[:, u] > .01, jnp.arange(n.shape[0]), 0))) - t0
+                      for u in range(U)])
+    spans = np.asarray(spans)
+    out["memory_span"] = dict(
+        definition="frames after an input perturbation at t0=40 until the line's feature "
+                   "sensitivity falls below 1% of its peak (real disc-mapped sequences, native clock)",
+        frames_quantiles=dict(zip(["min", ".5", "max"], [int(spans.min()), float(np.median(spans)),
+                                                          int(spans.max())])),
+        ms_median=float(np.median(spans) * 10),
+        nominal="12 cells / c with c in [0.316, 1]: 12-38 frames (120-380 ms); neutral 18.2 frames",
+        sequence="161 frames = 1.0 s at a 10 ms hop")
     out["passed"] = True
     return out
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["validate", "resources"])
+    ap.add_argument("mode", choices=["validate", "resources", "inputs"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--cache", default=None)
     ap.add_argument("--require_gpu", action="store_true")
@@ -283,7 +506,7 @@ def main(argv=None):
         raise SystemExit(f"REFUSING to overwrite {a.out}")
     if a.require_gpu and jax.default_backend() != "gpu":
         raise SystemExit("REFUSING: --require_gpu but backend is " + jax.default_backend())
-    res = validate(a) if a.mode == "validate" else resources(a)
+    res = {"validate": validate, "resources": resources, "inputs": inputs}[a.mode](a)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w") as fh:
         json.dump(res, fh, indent=2)

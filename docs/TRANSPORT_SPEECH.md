@@ -1,200 +1,164 @@
-# Prospective transport learner on Speech Commands
+# Transport, TSS and S5 on Speech Commands: controlled comparison
 
-Branch `transport-speech`, forked from `s5-online-learning` at 1c37c9143d89 (all
-earlier S5 work, tests and branches unchanged). Status 2026-12-01: implemented and
-validated on CPU; nothing launched on the cluster.
+Branch `transport-speech`, forked from `s5-online-learning` (1c37c91). Every earlier
+branch, implementation and test is preserved. Status 2026-12-01: implemented and
+validated on CPU. **Nothing has been run on the cluster**; no GPU number below is
+measured.
 
-## 1. Source located, and assessment
+## 1. Sources
 
-| What | Where (outside this repo) |
+| Learner | Validated original (executed as an oracle, never copied) |
 |---|---|
-| Original single-line writer | `Codex/2026-11-26/new-chat-3/work/writephase/b/phase_final12/transport_full.cpp`, sha256 `e376a932…`; byte-identical to the `credit-timescale/transport39/source/…` copy and to the `vendor/` copy of the multi-line study |
-| Multi-line implementation (authoritative for this port) | `Codex/2026-11-30/new-chat/work/transport_tss_cpu/`: `transport_step.hpp` (fused h/l/w write, `clock_at`), `kernels.cpp` (rules 1 exact, 2 current-write-only, 3 BPTT), `ad_reference.cpp` (independent scalar AD), `results/REPORT.md` |
-| Fixed-projection precedent | `Codex/2026-11-30/new-chat/work/transport_tss_reaching/` (three lines, fixed 2×9 projections into the unit disc, slowed clock) |
-| Handover | `Codex/2026-12-01/new-chat-5/outputs/Research-Handover/Master-Research-Handover.pdf` (same file as `2026-11-26/new-chat-3/handover-build/delivery/`), guide `handover-build/guide/07-reproduce-reference-learners.md` |
+| Transport | `Codex/2026-11-30/new-chat/work/transport_tss_cpu/transport_step.hpp`: the fused h/l/w write of `writephase/b/phase_final12/transport_full.cpp` (sha256 `e376a932…`, byte-identical to the transport39 copy); `kernels.cpp` rules 1/2/3; `ad_reference.cpp` (scalar AD) |
+| Transport input map | `transport_tss_reaching/reaching.cpp`: fixed 2×n projections with columns in the unit disc |
+| TSS | `consolidate/tss/deferred.cpp` (general input, ideal synchronized RTRL), `tss.cpp` (literal RTRL), and `kernels.cpp` family 1 (zero-sum quotient); the vendored copies are byte-identical (`tests/transport_reference.py` checks SHA-256) |
+| Rawat αP-S5, native S5 | this repository (`s5/rawat_s5.py`), validated earlier against the official prospective-rqf code |
 
-No separate implementation handover for Speech Commands exists. The handover
-states that "External Speech Commands weights/evaluations … were unavailable".
-None was needed: the multi-line kernel is small, self-contained and has its own
-verification (`verify.py`, `results/verification.json`). Everything below was
-checked against those sources **executed as an oracle**. They are not copied
-into this repository; the tests compile them from `TRANSPORT_REFERENCE_ROOT`
-after checking their SHA-256.
+The tests compile the C++ from `TRANSPORT_REFERENCE_ROOT` into a temporary
+directory after checking digests.
 
-Assessment. The kernel is a clean, explicit, well-verified finite-volume
-writer. Per line: 12 cells × (h, l, w), one steering angle θ, K = 8, mode 1
-(time-averaged characteristic), strength 0.52, width 1.52. The update of cell
-k reads only the old values of cells k−1, k and k+1 plus the boundary inflow.
-That made a vectorised port possible with no change of arithmetic.
+## 2. Architectures (one causal protocol)
 
-Properties that matter for Speech Commands:
+All arms share:
 
-- The mechanism is defined on a planar sensory input (X, Y). Every validated
-  task fed it per-frame de-meaned, unit-RMS three-channel frames, and those
-  lie exactly on the unit circle (X² + Y² = 1). The reaching study fed it
-  inputs in the unit disc. This bound is what keeps the Courant number
-  c = (1 + 0.52 ax)/1.52 inside [0.316, 1]. The cubic payload
-  X(1 − 0.2X²) is also only monotone for |X| < 1.29.
-- The memory of a line is its transit time. At the native clock (one cell per
-  tick at c = 1), that is 12–38 ticks, with a neutral value of 18.2 ticks.
-- The launch angle χ is taken from the first input frame.
-- The exact identity ∂θR = b w concerns the steering angle of independent
-  lines whose inputs carry no parameters.
+- the speaker-disjoint split (official lists) and the standardised 20-MFCC frames (161 frames, 10 ms hop);
+- the **same readout**: LayerNorm → Dense 64 → Dense 256 → GELU → dropout 0.1 → Dense 10, applied at every frame;
+- the per_step cross-entropy with label smoothing 0.1;
+- AdamW 1e-3, batch 32, clip 1.0, cosine schedule over 300 epochs, early stopping after 20 epochs, and the best-validation checkpoint.
 
-## 2. Integration
+The test split is never opened.
 
-| File | Role |
-|---|---|
-| `s5/transport/line.py` | `clock`, `step` (one tick of `transport_step<Hist>`), `run` (lax.scan over a bank of U lines). `bank(θ, X, Y, rule)` provides three rules: **full** = reverse-mode AD through the two-register (h, l) program (BPTT; w is never computed); **online** = custom VJP θ̄ = Σ_t ⟨R̄_t, b w_t⟩ (exact historical steering credit, no reverse pass in time); **current** = the archive's approximate current-write-only control. Also provides the fixed projection and initialisation |
-| `s5/transport/model.py` | `TransportClassifier`: fixed per-line projection 20 MFCC → (X_u, Y_u) normalised to the unit circle → U lines → R (T, 24U) → **the S5 study's readout, unchanged** (LayerNorm → Dense 64 → Dense 256 → GELU → dropout 0.1 → Dense 10, same parameter names). Also `streaming_grad`, which streams the per_step gradient with no time-indexed storage, and `storage_scalars` |
-| `experiments/gp/rawat_benchmark.py` | arm `transport`, `--lines`, `--projection_seed`, rules `online` and `current` (transport only). S5 arms refuse them, and transport refuses `spatial` and `hybrid`. Steering angles get no weight decay (they are periodic and have no origin); this is declared in the config. Every S5 default is unchanged |
-| `experiments/s5_online/package_checkpoint.py` | packages transport checkpoints with full, online and current reference gradients |
-| `experiments/transport/probe.py` | `validate` records the measured errors and exits non-zero on failure; `resources` records compiled memory, step time and length scaling |
-| `bin/run_experiments/cluster_s5_online_{gate,train}.sh` | extended (not replaced): transport gate steps, and arms `transport:<rule>:<lines>` |
-| tests | `test_transport_reference.py` (oracle), `test_transport_core.py`, `test_transport_training.py`, two new launcher tests in `test_online_jobs.py` |
+- **Transport** (`s5/transport/`). One layer of U independent 12-cell lines (mode 1, K = 8).
+  - Each line has its own fixed projection of the frame to (X, Y). The steering angles θ and the readout are trainable.
+  - Rules:
+    - `online`: exact historical steering credit through the w register; a custom VJP for training, plus a streaming implementation.
+    - `full`: BPTT through the two-register program.
+    - `current`: the archive's approximate current-write-only control.
+  - Weight decay does not apply to θ, which is an angle.
+- **TSS** (`s5/tss/`). Zucchet et al. Eq. 19 with ZOH, in the archive's general-input form.
+  - Per cell: learned log τ and ω, and complex input weights on the 20-dim frame.
+  - Initialisation follows the archive: τ log-uniform over 1–100 frames, rate in [−0.8, 0.8] rad/frame. W ~ N(0, τ/n_in) generalises the archive's sqrt(τ/3).
+  - log τ is clipped to [−2, 6] after each step, with no weight decay on log τ and ω.
+  - Rules: `rtrl` = the exact gradient (ideal synchronized prospective RTRL); `spatial` = TSS prospective spatial-only learning (sensitivities restart every frame).
+- **Native S5, one layer, structured** (`native_s5:structured`). The encoder and the layer's pre-norm are the fixed input projection (frozen by the optimizer). Λ, Δ, B, C, D, the GLU and the readout train.
+- **Native and αP S5, depth 2 and 1** (`full`, `spatial`): the existing four-arm implementation.
 
-Reused unchanged: speaker-disjoint split and cache, MFCC preprocessing, test-split
-lockout, matched objectives (`objective_loss`), training loop, selection rule
-(best validation accuracy, early stopping), checkpoints, gate bookkeeping.
+**One engine for TSS and structured S5** (`s5/structured/rtrl.py`). A diagonal ZOH
+layer has exact per-mode sensitivities:
+- for each pole family k: σ_k ← A σ_k + A_k s + B̄_k z;
+- for the input matrix: traces q ← A q + z, with ∂s/∂M = b q.
 
-## 3. CPU numerical validation (`docs/evidence/transport/cpu/`)
+These are contracted at every frame with the instantaneous readout cotangent. The
+TSS memory map *is* a native S5 ZOH layer with Λ = −(1+iω)/τ, Δ = 1 and B̃ = W/τ
+(verified to 1e-13), so ideal synchronized TSS RTRL and structured S5 forward
+differentiation are one algorithm. They are applied to two different
+parameterisations and input paths: TSS has learned input weights on the raw frame
+and no C/D/GLU; S5 has a fixed encoder followed by C, D, GLU and a residual. They
+therefore remain separate arms on one engine.
 
-Against the original C++ (float64; `validate_x64.json`, `tests/test_transport_reference.py`):
+**Teaching and update regime (not interchangeable):**
 
-| Check | Cases | Max abs error |
+- TSS here uses **ideal synchronized teaching**: the readout cotangent is exact at every frame. The paper's **finite, continuously evolving prospective teaching** (Eq. 17 error neurons with their own time constant, as in `Codex/2026-11-02/.../prospective_rtrl_experiment`) is **not** implemented.
+- Every arm uses **fixed-parameter gradient accumulation**: parameters are frozen within each sequence and the update is applied after each batch of 32 complete sequences. The TSS paper and the reaching study update parameters during the sequence. These results say nothing about that regime, and no equivalence is claimed.
+- In this regime the exact online rules (transport `online`, TSS `rtrl`, S5 `structured`) produce *the same gradient* as BPTT of the same model. Training therefore runs the cheaper reverse-mode / custom-VJP implementation of that gradient. The streaming implementations, whose equality is verified, are measured separately for resources.
+
+## 3. Sensory map, clock and launch angle (`docs/evidence/transport/cpu/inputs.json`)
+
+- **The reaching map cannot be used unscaled.** With unit-disc columns, the radius of projected standardised MFCC has median 2.59 and maximum 20.8. 88% of frames leave the unit disc, where the Courant number leaves [0, 1].
+- **Disc map (primary).** The reaching projection is divided by a fixed per-line scale: the maximum radius over the **training split**, with no labels. The training cap is ≤ 1 by construction, and validation saturation is 0.0%. Under this scale:
+  - median radius 0.12, 99.9th percentile 0.57;
+  - correlation of radius with MFCC c0 (energy) is 0.60, so magnitude is retained;
+  - observed Courant range is [0.324, 0.992].
+
+  The scale is recorded in each run's config. A radial guard exists only for frames outside the training range.
+- **Unit-circle map (reference).** It discards magnitude. Both maps are verified against the original kernel (§5).
+- **Clock (native, unchanged).** At 10 ms per frame, a line's feature sensitivity to an input perturbation falls below 1% after 20–29 frames (median 240 ms). The nominal range is 120–380 ms. A clip is 161 frames (1 s), so each line sees roughly a quarter of a word. The TSS initialisation spans τ = 10 ms to 1 s.
+- **Launch angle** χ = atan2(Y₀, X₀) of the first frame.
+  - It is scale-invariant, so it is identical under both maps.
+  - There are no exact-zero frames. The smallest first-frame radius is 0.009, or 0.4% of the median, so the angle is always defined.
+  - 21% of clips contain repeated constant (padding) frames; these are not zero.
+  - An exact-zero first frame gives χ = 0 in both the original and the port (tested).
+  - No numerical problem was found, so the rule is preserved.
+
+## 4. Budgets
+
+Parameters are counted from the models. Persistent scalars are the logical real
+values per sequence (complex counted twice), and include sensitivity, boundary and
+cached values.
+
+**A. Shallow comparison (one recurrent layer, ≈ 38 k parameters, shared readout):**
+
+| Arm | Params (recurrent) | Persistent reals / sequence |
 |---|---|---|
-| features R and responses b w (`features`) | U = 1–16, T = 45/161/400, frozen and mode 1 | 1.8e-15 / 4.4e-15 |
-| JAX exact-online vs C++ rule 1, complete gradient (θ and the ReLU head) | U = 1, 2, 4; variable lengths; 5 scored reads per sequence; T up to 161 | 6.7e-16 |
-| JAX AD (two-register BPTT) vs C++ rule 3 | same | 2.1e-15 |
-| JAX AD vs the independent C++ scalar-AD tape | same | 6.2e-15 |
-| JAX current-write-only vs C++ rule 2 | same | 6.7e-16 |
+| transport U12 online, disc | 38,294 (12) | 480 = 288 h,l + 144 w + 24 previous payload + 24 cached cos/sin |
+| transport U12 full / current | 38,294 (12) | 336 (+ BPTT tape 46,656 for `full`) |
+| TSS P109 rtrl | 38,240 (4,578) | 5,014 = 218 state + 4,360 input traces + 436 pole traces |
+| TSS P109 spatial | 38,240 (4,578) | 218 |
+| TSS P10 rtrl (**storage-matched** to transport U12) | 21,014 (420) | 460 |
+| native S5 64/64/1 structured | 37,482 (36,010 trainable) | 4,352 = 64 state + 4,096 B traces + 192 pole traces |
+| native S5 64/64/1 full / spatial | 37,482 | 64 (+ BPTT activations for `full`) |
 
-Inside the Speech Commands classifier, relative error of exact-online against BPTT
-(U = 1, 4, 16, 32; T = 161; all three objectives):
+**B. Parameter-matched comparison against depth-2 S5 (≈ 50 k):**
 
-| | float64 | float32 |
+| Arm | Params | Persistent reals |
 |---|---|---|
-| all parameters | ≤ 3.3e-16 | ≤ 1.5e-7 |
-| steering θ | ≤ 1.1e-14 | ≤ 2.0e-5 |
-| streaming rule vs custom VJP | 8.8e-16 | 4.6e-7 |
-| current-write-only θ (approximate) | 0.89–1.49 | 0.70–1.58 |
+| native / αP S5 64/64/2 full, spatial | 50,122 | 128 / 256 (αP keeps the delayed input) |
+| transport U20 online | 50,974 | 800 |
+| TSS P177 rtrl | 50,072 | 8,142 |
 
-Also checked:
+Measured on CPU (XLA compiled temporary memory, which is not process RSS; batch 32, T = 161, `resources_cpu.json`):
 
-- The register identities l = h_θ/K and w = K h + h_θθ/K hold to 1e-11 against jacfwd.
-- BPTT matches central finite differences.
-- Any input magnitude maps to c ∈ [0.316, 1].
+| | temp MiB | step ms |
+|---|---|---|
+| transport U12 online custom-VJP / streaming / full BPTT | 56.5 / **6.1** / 78.8 | 14 / 26 / 19 |
+| TSS P109 reverse mode / streaming RTRL | 57.0 / **6.2** | 5.3 / 26 |
+| S5 64/64/1 full / structured streaming | 44.9 / **5.8** | 4.9 / 28 |
+| S5 64/64/2 full / spatial | 65.3 / 57.4 | 7.6 / 6.6 |
 
-On a real speaker-disjoint training batch (32 × 161 frames, U = 20):
-
-- Registers stay bounded (|R| ≤ 1.02, |b w| ≤ 7.5).
-- c spans the full admissible range [0.316, 1.000].
-- Online matches BPTT (θ: 5e-15 in float64, 4e-6 in float32).
-- Current-write-only is off by 0.93–0.95 relative on θ. Historical credit is not a small correction on this data.
-
-Note: the archive's current-write-only control is not the S5-style one-step
-truncation. On a random cotangent at T = 161:
-
-- stop-gradient on the carried field: cosine 0.79 with the exact gradient, but 6.5× off in relative norm error;
-- current-write-only: cosine 0.13 with the exact gradient, and −0.13 with the one-step truncation.
-
-## 4. Budgets (measured; `resources_cpu.json`, CPU XLA, batch 32, T = 161, per_step)
-
-| Arm | Params (recurrent) | Persistent scalars / sequence | Credit / tape | Compiled temp (CPU) | Step (CPU) |
-|---|---|---|---|---|---|
-| transport U20 online (custom VJP) | 50,974 (20) | 800 | 240 credit, no tape | 82.9 MiB | 22.4 ms |
-| transport U20 online, streaming | 50,974 (20) | 800 | 240 credit, no tape | **8.5 MiB** | 28.9 ms |
-| transport U20 full (BPTT) | 50,974 (20) | 560 | tape 77,760 | 120.0 MiB | 29.1 ms |
-| native / αP S5 64/64/2 full | 50,122 (26,624) | 128 / 256 | BPTT activations | 65.3 / 72.9 MiB | 7.7 / 8.2 ms |
-| native / αP S5 64/64/2 spatial | 50,122 | 128 / 256 | none (in principle) | 57.4 / 62.4 MiB | 6.7 / 7.1 ms |
-| transport U12 online / full | 38,294 (12) | 480 / 336 | 144 / tape 46,656 | 56.5 / 78.8 MiB | 15.1 / 20.2 ms |
-| native S5 64/64/1 full | 37,482 | 64 | BPTT | 44.9 MiB | 5.0 ms |
-
-Length scaling of compiled temp (transport U20 vs S5 64/64/2 BPTT):
-
-| T | streaming online | custom-VJP online | transport BPTT | S5 BPTT |
-|---|---|---|---|---|
-| 161 | 8.5 MiB | 82.9 MiB | 120 MiB | 65 MiB |
-| 322 | 10.8 MiB | 166 MiB | 240 MiB | 133 MiB |
-| 644 | 15.5 MiB | 332 MiB | 480 MiB | 268 MiB |
-
-The small growth of the streaming row is the projected input (B·T·U·2), which is precomputed.
+From T = 161 to 644, the streaming rules grow from 6.2 to 8.3 MiB (TSS) and from 8.5 to 15.5 MiB (transport U20); the growth is the input. Reverse mode grows linearly: TSS 57 → 239 MiB, transport BPTT 120 → 480 MiB.
 
 Accounting rules:
 
-- **Input storage:** the MFCC batch (B × 161 × 20) is held by every arm. The streaming rule also stores the projected (X, Y), which could be computed per tick.
-- **Output storage:** the per-step logits (B × T × 10) are stored by every arm except the streaming one.
-- **Optimizer state:** AdamW with 2 moments per parameter, identical within ±1.7%.
-- **Activation replay:** none in any arm (no rematerialisation is configured).
-- **What the measurements are:** compiled temp is XLA's buffer assignment on CPU, not process RSS. GPU peak memory is measured by the gate.
+- The MFCC batch (input storage) is common to all arms.
+- Per-step logits (output storage) are stored by every non-streaming arm.
+- AdamW keeps 2 moments per parameter.
+- No arm uses activation replay.
+- **The S5 spatial memory row is implementation memory.** The stop-gradient surrogate stores activations; its logical storage is the forward state only.
 
-Three consequences:
+## 5. CPU validation (all pass; `validate_x64.json`, `validate_x32.json`, tests)
 
-1. **Parameter matching does not match recurrent capacity.** Matching parameters puts the transport budget almost entirely into its readout (24U features into Dense 64): 20 recurrent parameters against 26,624.
-2. **Parameter matching and state matching are incompatible.** The parameter-matched transport bank has 3–6× the persistent recurrent state of the S5 net. A state-matched S5 (about 400 complex modes) would have about twice the parameters. Both pairings must be reported as separate comparisons.
-3. **The memory advantage needs the streaming implementation.** The custom-VJP training path stores responses and readout activations. The S5 spatial arm is a stop-gradient surrogate that also stores activations, so S5-spatial versus streaming-transport memory may only be compared on logical storage, or after an S5 streaming implementation exists.
+| Check | float64 | float32 |
+|---|---|---|
+| Transport features and b·w vs original C++ (U ≤ 16, T ≤ 400; disc- and unit-circle-mapped real MFCC; near-zero, exact-zero, unit-radius, padded frames) | ≤ 4e-15 | — |
+| Transport complete gradient vs C++ rules 1/2/3 and scalar-AD tape (both maps, variable lengths, multiple reads) | ≤ 1e-12 rel | — |
+| Transport online vs BPTT in the classifier (U = 1–32, all objectives, both maps, real batch) | θ ≤ 5e-14 | θ ≤ 2.5e-5 |
+| TSS JAX vs deferred and literal (general input) and quotient (dense reads) | ≤ 1e-11 rel | — |
+| TSS structured RTRL vs reverse mode (P = 1–109, real batch) | ≤ 3e-15 | ≤ 1.4e-6 (5.2e-4 worst in tests) |
+| S5-1L structured vs reverse mode (Λ, Δ, B, C, readout; up to 64/64; real batch) | ≤ 1.6e-15 | ≤ 1.2e-6 |
+| TSS memory = S5 ZOH layer under the reparameterisation | 1e-13 | — |
+| Streaming implementations hold no T-sized buffer (compiled memory flat; reverse-mode tape grows > 3× from T 161→644) | tested | tested |
 
-## 5. Restrictions and unresolved issues
+The full suite also passes in a fresh minimal venv containing only the pinned packages:
+111 passed (float64), and 119 passed + 39 skipped (float32).
 
-1. **Input map (our choice, needs your sign-off).** Each line gets a fixed Gaussian
-   2×20 projection of the standardised MFCC frame, normalised to unit length.
-   - This is exactly the sensory domain of the validated tasks.
-   - It discards per-line magnitude (loudness is only visible through direction).
-   - The reaching-style unit-disc map keeps magnitude but needs a scale constant; it is not implemented.
-2. **Clock.** The native clock (one cell per 10 ms frame at c = 1) gives each line a
-   memory span of 120–380 ms (182 ms neutral), shorter than most words. The
-   reaching study slowed the clock by a fixed dt/τ. We did **not** adopt that,
-   because it would alter the architecture for benchmark performance. A slowed
-   clock would be a separate, registered variant.
-3. **The launch angle χ** comes from the first frame, which on Speech Commands is
-   usually leading silence. This is unchanged from the original.
-4. **Scope of exactness.** Exactness holds for θ of independent lines with fixed
-   inputs and a memoryless per-step readout (LayerNorm per frame, dropout
-   mask shared across time).
-   - The learned projections, stacked transport layers and learned clocks were not attempted.
-   - The custom VJP returns zero input cotangents by construction, and the runner refuses any configuration in which they would matter.
-5. **Streaming under pooled_features.** The streaming rule implements per_step only. Under pooled_features the
-   cotangent of the pooled LayerNorm/Dense features is known only at the end. An exact stream
-   needs a 64 × U accumulator, which is not implemented. The custom VJP is exact for
-   every objective.
-6. **Float32.** θ gradients agree with BPTT to 2e-5 relative, from accumulation over
-   161 ticks. A float32 run of the online and full rules will therefore diverge slowly
-   in trajectory despite identical mathematics.
-7. **Equal compute.** The transport scan is sequential (a 12-cell stencil per tick).
-   On CPU it is 3–4× slower per step than S5 64/64/2. S5 uses a parallel scan.
-   Given its inputs, the transport field update is linear, so an associative-scan
-   implementation would be legitimate, but it is not written. Equal-compute
-   endpoints must use the GPU timings from the gate.
-8. **No structured S5 forward-sensitivity baseline yet.** Exact forward differentiation for a one-layer S5 with a fixed
-   encoder (diagonal: per-mode Λ, step and B sensitivities, O(P·H) per sequence) is feasible but not written.
-   The existing dense RTRL in `s5/online` is exact but only usable for validation.
+**Unfavourable findings (kept):**
 
-## 6. Proposed GPU gate and minimal jobs
+- Transport current-write-only θ gradient: 95–99% relative error on real data.
+- TSS spatial-only learning: 59–68% relative error on the memory gradient.
+- The archive's current-write-only control is not the S5-style one-step truncation (cosine −0.13 between them).
+- In float32, the sequential stream and XLA's parallel scan differ by up to 5e-4 relative for slow TSS poles.
+- On CPU the streaming rules are 2–6× slower per step than reverse mode.
+- Matching parameters puts the transport budget into its readout: 12–20 recurrent parameters.
+- Parameter matching and storage matching cannot hold at once: TSS P109 carries 10× the transport's online storage.
 
-The existing gate (`cluster_s5_online_gate.sh`) is extended, not duplicated. Its GATE
-now also requires:
+## 6. Unresolved and not done
 
-- `pytest-transport-x64` and `pytest-transport-x32`, including the real-batch test;
-- `transport-validate-x64` and `transport-validate-x32`;
-- six transport integration steps (U = 12 and 20 × full, online, current).
-
-It also records `transport-resources`. The oracle parity is a laptop check, because the C++ sources are not on the cluster. Its
-results are committed in `docs/evidence/transport/cpu/`.
-
-Minimal first training job, after the gate passes. One seed, the controlled protocol (speaker-disjoint, LayerNorm, per_step,
-AdamW 1e-3 / wd 1e-4 (θ excluded), batch 32, cosine over 300 epochs, patience 20, best validation). 7 GPUs:
-
-```
-ARMS="transport:online:20 transport:full:20 transport:current:20 \
-      native_s5:full native_s5:spatial alpha_p_s5:full alpha_p_s5:spatial"
-```
-
-- `transport:online:20` vs `transport:full:20`: same model, initialisation and projection. Learning algorithm only; equal-update results should coincide up to float32 drift, so the difference is cost.
-- `transport:current:20`: whether historical steering credit matters on Speech Commands.
-- S5 64/64/2 arms: parameter-matched (±1.7%) architecture comparison, not a learning-rule comparison.
-
-Second tier, only after the first job:
-
-- the single-layer pair `transport:{online,full}:12` against `native_s5` 64/64/1 (`N_LAYERS=1`);
-- more seeds;
-- the structured S5 forward-sensitivity baseline.
+1. The C++ oracle parity runs only on the laptop. The cluster gate runs every JAX-side check on the GPU.
+2. No GPU measurement exists yet. MFCC features built with torch/torchaudio 2.11 on the cluster may differ in the last bits from the laptop caches (2.13/2.11). Split file lists must match; `check_dataset` verifies this.
+3. Not implemented:
+   - streaming of the pooled_features objective (the custom VJP is exact for it);
+   - finite TSS teaching;
+   - structured αP-S5;
+   - a slowed transport clock;
+   - learned projections and stacked transport layers.
+4. The pilot uses one seed, which is feasibility, not a conclusion.

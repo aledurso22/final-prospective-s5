@@ -104,6 +104,45 @@
       "grad_rel_err": 4.601714067575813e-07
     }
   ],
+  "structured": [
+    {
+      "model": "tss P10",
+      "structured_vs_reverse_all": 5.188067575545574e-07,
+      "structured_vs_reverse_log_tau": 1.4265646086641937e-06,
+      "structured_vs_reverse_omega": 5.229624662206334e-07,
+      "structured_vs_reverse_W": 5.271849659038708e-07,
+      "spatial_vs_exact_memory": 0.5930429697036743
+    },
+    {
+      "model": "tss P109",
+      "structured_vs_reverse_all": 5.735212198487716e-07,
+      "structured_vs_reverse_log_tau": 1.0251711728415103e-06,
+      "structured_vs_reverse_omega": 3.4144318306061905e-07,
+      "structured_vs_reverse_W": 2.608250042612781e-07,
+      "spatial_vs_exact_memory": 0.6771842241287231
+    },
+    {
+      "model": "native_s5 64/64/1 fixed input",
+      "structured_vs_reverse_Lambda_re": 5.574963211074646e-07,
+      "structured_vs_reverse_Lambda_im": 6.879136549287068e-07,
+      "structured_vs_reverse_log_step": 1.2179291388747515e-06,
+      "structured_vs_reverse_B": 3.914637147772737e-07,
+      "structured_vs_reverse_C": 4.290972412945848e-07,
+      "structured_vs_reverse_readout": 6.240617267394555e-07
+    }
+  ],
+  "maps": {
+    "disc": {
+      "online_vs_full_all": 5.6646040746954895e-08,
+      "online_vs_full_steering": 2.4651953935972415e-05,
+      "current_vs_full_steering": 0.9488598704338074
+    },
+    "unit_circle": {
+      "online_vs_full_all": 6.420986409239049e-08,
+      "online_vs_full_steering": 4.2253727770003024e-06,
+      "current_vs_full_steering": 0.9482609033584595
+    }
+  },
   "real_batch": {
     "cache": "/Users/alessandrodurso/Documents/rqf-data/s5-online-caches/sc10_mfcc_speaker_disjoint",
     "batch": 32,

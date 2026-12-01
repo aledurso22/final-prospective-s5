@@ -82,8 +82,13 @@ def package(run_dir, out, checkpoint="best", n_val=128, data_root=None, seed=0):
     opts = dict(objective=objective, norm=c.get("norm", "batch"),
                 final_norm=c.get("final_norm", "default"))
     transport = c["arm"] in RB.TRANSPORT_ARMS
+    tss = c["arm"] in RB.TSS_ARMS
     if transport:
-        opts.update(lines=c["lines"], projection_seed=c.get("projection_seed", 0))
+        opts.update(lines=c["lines"], projection_seed=c.get("projection_seed", 0),
+                    input_map=c.get("input_map", "unit_circle"),
+                    disc_scale=c.get("disc_scale"))
+    if tss:
+        opts.update(cells=c["cells"])
     data, manifest = SC.load_splits(c["data_cache"], ("train", "val"))
     steps = data["train"][0].shape[0] // c["batch"]
     args.learning, args.objective = learning, objective
@@ -100,7 +105,7 @@ def package(run_dir, out, checkpoint="best", n_val=128, data_root=None, seed=0):
     rng = jax.random.PRNGKey(seed)
     local = "current" if transport else "spatial"     # the layer-local / truncated rule
     m_full = RB.build_model(c["arm"], c["d_model"], c["ssm_size"], c["n_layers"], True,
-                            learning="full", **opts)
+                            learning="rtrl" if tss else "full", **opts)
     m_sp = RB.build_model(c["arm"], c["d_model"], c["ssm_size"], c["n_layers"], True,
                           learning=local, **opts)
     grad = lambda m: jax.grad(lambda p: RB.loss_and_logits(
@@ -127,7 +132,8 @@ def package(run_dir, out, checkpoint="best", n_val=128, data_root=None, seed=0):
     shapes = {jax.tree_util.keystr(k): list(v.shape)
               for k, v in jax.tree_util.tree_flatten_with_path(state.params)[0]}
     arch = dict(builder="experiments.gp.rawat_benchmark.build_model", arm=c["arm"],
-                arm_definition=RB.TRANSPORT_ARMS.get(c["arm"]) or ARMS[c["arm"]], d_model=c["d_model"], ssm_size=c["ssm_size"],
+                arm_definition=(RB.TRANSPORT_ARMS.get(c["arm"]) or RB.TSS_ARMS.get(c["arm"])
+                                or ARMS[c["arm"]]), d_model=c["d_model"], ssm_size=c["ssm_size"],
                 n_layers=c["n_layers"], hippo_blocks=RB.HIPPO_BLOCKS, conj_sym=True,
                 discretization="zoh", dt_range=[0.001, 0.1], prospective_horizon=5.0,
                 activation="half_glu1 (flax tanh-approximate GELU)", prenorm=True,

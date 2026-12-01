@@ -33,6 +33,8 @@ class TransportClassifier(nn.Module):
     readout: str = "per_step"          #: per_step | pooled_features
     projection_seed: int = 0
     input_map: str = "unit_circle"
+    #: disc map only: the fixed per-line training-split scale (tuple of U floats)
+    disc_scale: tuple = None
 
     def setup(self):
         if self.rule not in TL.RULES:
@@ -49,11 +51,11 @@ class TransportClassifier(nn.Module):
                                deterministic=not self.training)
 
     def projection(self, dtype):
-        return TL.init_projection(jax.random.PRNGKey(self.projection_seed),
-                                  self.lines, self.n_in, dtype)
+        return make_projection(self.input_map, self.projection_seed, self.lines,
+                               self.n_in, dtype)
 
     def encode(self, x):
-        X, Y = TL.project(x, self.projection(x.dtype), self.input_map)
+        X, Y = TL.project(x, self.projection(x.dtype), self.input_map, self.disc_scale)
         theta = self.steering.astype(x.dtype)
         feat = TL.bank(theta, X, Y, rule=self.rule)          # (T, U, 24)
         return feat.reshape(x.shape[0], self.lines * TL.FEATURES)
@@ -66,6 +68,12 @@ class TransportClassifier(nn.Module):
             return self.mlp_out(self.drop(nn.gelu(self.mlp_in(z))))   # (T, C)
         z = jnp.mean(z, axis=0)
         return self.mlp_out(self.drop(nn.gelu(self.mlp_in(z))))       # (C,)
+
+
+def make_projection(input_map, seed, lines, n_in, dtype=jnp.float32):
+    if input_map == "disc":
+        return TL.init_projection_disc(seed, lines, n_in, dtype)
+    return TL.init_projection(jax.random.PRNGKey(seed), lines, n_in, dtype)
 
 
 BatchTransportClassifier = nn.vmap(
@@ -138,7 +146,8 @@ def streaming_grad(params, x, y, cfg, P, objective="per_step", label_smoothing=0
         raise NotImplementedError("streaming_grad implements the per_step objective")
     theta = params["steering"].astype(x.dtype)
     hp = {k: v for k, v in params.items() if k != "steering"}
-    X, Y = TL.project(x, P.astype(x.dtype), cfg.get("input_map", "unit_circle"))
+    X, Y = TL.project(x, P.astype(x.dtype), cfg.get("input_map", "unit_circle"),
+                      cfg.get("disc_scale"))
     T, U = X.shape
     C = hp["mlp_out"]["bias"].shape[0]
     target = (1 - label_smoothing) * jax.nn.one_hot(y, C) + label_smoothing / C

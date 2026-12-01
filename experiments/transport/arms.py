@@ -1,0 +1,73 @@
+"""Arm specifications of the controlled Speech Commands campaign -> runner flags.
+
+Grammar (one token per run; the controlled protocol is implied: speaker-disjoint
+split, causal LayerNorm, per_step objective):
+
+    native_s5:full[@L<n>]  native_s5:spatial[@L<n>]  alpha_p_s5:full[@L<n>]  alpha_p_s5:spatial[@L<n>]
+    native_s5:structured                       one layer, fixed input projection
+    transport:<full|online|current>:<lines>[:disc|:unit_circle]   (default disc)
+    tss:<rtrl|spatial>:<cells>
+
+S5 shapes: width/state 64 (paper Table 2); depth from @L<n>, else --n_layers.
+
+    python -m experiments.transport.arms flags SPEC [--n_layers 2]   one flag per line
+    python -m experiments.transport.arms name  SPEC [--n_layers 2]
+    python -m experiments.transport.arms check SPEC...               exit 1 on a bad spec
+"""
+import argparse
+import re
+import sys
+
+S5 = ("native_s5", "alpha_p_s5")
+COMMON = ["--objective", "per_step", "--norm", "layer", "--final_norm", "layer",
+          "--expect_split_scheme", "speaker_disjoint"]
+
+
+def parse(spec, n_layers=2, width=64):
+    m = re.fullmatch(r"(native_s5|alpha_p_s5):(full|spatial)(?:@L([1-9]\d*))?", spec)
+    if m:
+        L = int(m.group(3) or n_layers)
+        return dict(name=f"{m.group(1)}-{m.group(2)}-L{L}",
+                    flags=["--arm", m.group(1), "--learning", m.group(2), "--d_model", str(width),
+                           "--ssm_size", str(width), "--n_layers", str(L)] + COMMON)
+    if spec == "native_s5:structured":
+        return dict(name="native_s5-structured-L1",
+                    flags=["--arm", "native_s5", "--learning", "structured", "--d_model", str(width),
+                           "--ssm_size", str(width), "--n_layers", "1"] + COMMON)
+    m = re.fullmatch(r"transport:(full|online|current):([1-9]\d*)(?::(disc|unit_circle))?", spec)
+    if m:
+        imap = m.group(3) or "disc"
+        return dict(name=f"transport-{m.group(1)}-U{m.group(2)}-{imap}",
+                    flags=["--arm", "transport", "--learning", m.group(1), "--lines", m.group(2),
+                           "--input_map", imap] + COMMON)
+    m = re.fullmatch(r"tss:(rtrl|spatial):([1-9]\d*)", spec)
+    if m:
+        return dict(name=f"tss-{m.group(1)}-P{m.group(2)}",
+                    flags=["--arm", "tss", "--learning", m.group(1), "--cells", m.group(2)] + COMMON)
+    raise ValueError(f"bad arm spec {spec!r}; see experiments/transport/arms.py")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["flags", "name", "check"])
+    ap.add_argument("specs", nargs="+")
+    ap.add_argument("--n_layers", type=int, default=2)
+    a = ap.parse_args(argv)
+    try:
+        parsed = [parse(s, a.n_layers) for s in a.specs]
+    except ValueError as e:
+        print(f"FAIL: {e}", file=sys.stderr)
+        return 1
+    if a.cmd == "flags":
+        print("\n".join(parsed[0]["flags"]))
+    elif a.cmd == "name":
+        print(parsed[0]["name"])
+    names = [p["name"] for p in parsed]
+    if len(set(names)) != len(names):
+        print(f"FAIL: duplicate arms {names}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

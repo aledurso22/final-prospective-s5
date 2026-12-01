@@ -1,0 +1,22 @@
+# Pinned environment of the transport / TSS / S5 online-learning study (branch
+# transport-speech). Validated stack: JAX 0.11.1, Flax 0.12.9, Optax 0.2.8.
+# Linux x86_64, Python 3.12, NVIDIA driver >= 525 (pgi15-gpu9: 570.86.10, CUDA 12.8).
+# JAX brings its own CUDA 12 / cuDNN libraries through the cuda12 extra.
+# torch + torchaudio are used ONLY on the CPU, to build the MFCC caches
+# (torchaudio.transforms.MFCC); the CPU wheels avoid a second, conflicting set
+# of CUDA libraries in the same environment.
+--extra-index-url https://download.pytorch.org/whl/cpu
+jax[cuda12]==0.11.1
+jaxlib==0.11.1
+flax==0.12.9
+optax==0.2.8
+orbax-checkpoint==0.12.4
+numpy==2.5.2
+scipy==1.18.1
+msgpack==1.2.2
+ml_dtypes==0.6.0
+tensorstore==0.1.85
+einops==0.8.2
+pytest==9.1.1
+torch==2.11.0+cpu
+torchaudio==2.11.0+cpu

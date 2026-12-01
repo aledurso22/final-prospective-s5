@@ -193,22 +193,75 @@ def archived_coordinates(x):
     return .7071067811865475 * x[..., 0], .408248290463863 * (x[..., 1] - x[..., 2])
 
 
-INPUT_MAPS = ("unit_circle",)
+INPUT_MAPS = ("disc", "unit_circle")
 
 
-def project(x, P, input_map="unit_circle", floor=1e-20):
+def project(x, P, input_map="unit_circle", scale=None, floor=1e-20):
     """Fixed per-line projection of a (T, n_in) sequence to (X, Y) of shape (T, U).
 
-    P (U, 2, n_in) is a constant. "unit_circle" normalises each projected frame
-    to unit length, which is exactly the sensory domain of every validated
-    archive task (per-frame de-meaned, unit-RMS three-channel frames lie on the
-    unit circle in (X, Y)), so the Courant number stays in [0.48/1.52, 1].
+    P (U, 2, n_in) is a constant. Both maps keep (X, Y) inside the domain every
+    validated archive task used, |(X, Y)| <= 1, where the Courant number
+    c = (1 + 0.52 ax) / 1.52 stays in [0.48/1.52, 1]:
+
+    "disc"         the reaching study's map: columns of P inside the unit disc
+                   (`init_projection_disc`), divided by a fixed per-line scale
+                   `scale` (U,) taken from the TRAINING split (`disc_scale`), so
+                   that every training frame lies in the disc and the radius
+                   keeps the frame's magnitude. A frame of another split that
+                   would leave the disc is radially saturated onto its edge
+                   (recorded by `saturation_fraction`); in training this guard
+                   is inactive by construction.
+    "unit_circle"  every projected frame normalised to unit length: the domain
+                   of the latent-clock and ordered-history tasks (de-meaned,
+                   unit-RMS frames). Magnitude is discarded.
     """
-    if input_map != "unit_circle":
-        raise ValueError(f"input_map must be one of {INPUT_MAPS}")
     v = jnp.einsum("uan,tn->tua", P, x)
-    v = v / jnp.maximum(jnp.sqrt(jnp.sum(v * v, -1, keepdims=True)), floor)
+    norm = jnp.sqrt(jnp.sum(v * v, -1, keepdims=True))
+    if input_map == "unit_circle":
+        v = v / jnp.maximum(norm, floor)
+    elif input_map == "disc":
+        if scale is None:
+            raise ValueError("the disc map needs its fixed training-split scale")
+        scale = jnp.asarray(scale, v.dtype)[None, :, None]
+        v = v / scale
+        v = v / jnp.maximum(1., norm / scale)
+    else:
+        raise ValueError(f"input_map must be one of {INPUT_MAPS}")
     return v[..., 0], v[..., 1]
+
+
+def init_projection_disc(seed, U, n_in, dtype=jnp.float32):
+    """The reaching study's generator (transport_tss_reaching/reaching.cpp):
+    each (x, y) column uniform in [-1, 1]^2, divided by max(1, |column|).
+    numpy's PCG64 replaces std::mt19937_64; the distribution is the same."""
+    import numpy as onp
+    r = onp.random.default_rng(seed)
+    P = r.uniform(-1., 1., (U, n_in, 2))
+    P = P / onp.maximum(1., onp.hypot(P[..., 0], P[..., 1]))[..., None]
+    return jnp.asarray(onp.transpose(P, (0, 2, 1)), dtype)      # (U, 2, n_in)
+
+
+def disc_scale(X, P, chunk=2048):
+    """Per-line maximum projected radius over a (N, T, n_in) training array."""
+    import numpy as onp
+    P = onp.asarray(P, onp.float64)
+    out = onp.zeros(P.shape[0])
+    for i in range(0, X.shape[0], chunk):
+        v = onp.einsum("uan,btn->btua", P, onp.asarray(X[i:i + chunk], onp.float64))
+        out = onp.maximum(out, onp.sqrt((v * v).sum(-1)).max(axis=(0, 1)))
+    return out
+
+
+def saturation_fraction(X, P, scale, chunk=2048):
+    """Fraction of frames (per line, pooled) the disc guard would saturate."""
+    import numpy as onp
+    P = onp.asarray(P, onp.float64)
+    n = sat = 0
+    for i in range(0, X.shape[0], chunk):
+        v = onp.einsum("uan,btn->btua", P, onp.asarray(X[i:i + chunk], onp.float64))
+        r = onp.sqrt((v * v).sum(-1)) / onp.asarray(scale)[None, None, :]
+        sat += int((r > 1).sum()); n += r.size
+    return sat / max(n, 1)
 
 
 def init_theta(key, U, dtype=jnp.float32):
@@ -218,5 +271,5 @@ def init_theta(key, U, dtype=jnp.float32):
 
 
 def init_projection(key, U, n_in, dtype=jnp.float32):
-    """Fixed Gaussian projections, one 2 x n_in map per line (never trained)."""
+    """Fixed Gaussian projections for the unit-circle map (never trained)."""
     return jax.random.normal(key, (U, 2, n_in), dtype) / jnp.sqrt(n_in)

@@ -56,8 +56,10 @@ from s5.response_projection import ALL_RESPONSE_LEAF_NAMES
 from s5.response_projection import \
     project_response_leaves as shared_project_response_leaves
 from s5.ssm_init import make_DPLR_HiPPO
+from s5.structured import rtrl as SR
 from s5.transport import line as TL
 from s5.transport import model as TM
+from s5.tss import model as TSSM
 
 #: Appendix E.3 defaults for the depth-4 width-32 MFCC row of Table 6
 HIPPO_BLOCKS = 8
@@ -101,7 +103,7 @@ def ssm_kwargs(d_model, ssm_size, blocks=HIPPO_BLOCKS, conj_sym=True):
 
 #: Learning rules and objectives (four-arm online-learning study). The
 #: defaults reproduce every earlier run of this runner exactly.
-LEARNING_RULES = ("full", "spatial", "hybrid", "online", "current")
+LEARNING_RULES = ("full", "spatial", "hybrid", "online", "current", "rtrl", "structured")
 #: one recurrent layer of independent prospective transport lines (s5/transport).
 #: Its rules: full = BPTT through the two-register program, online = exact
 #: historical steering credit (w register), current = the archive's
@@ -111,6 +113,16 @@ TRANSPORT_ARMS = {"transport": "U independent 12-cell prospective transport line
                                "projections to the unit circle, trainable steering "
                                "angles, shared S5-study readout"}
 TRANSPORT_RULES = ("full", "online", "current")
+#: TSS memory layer (Zucchet et al. Eq. 19, archive general-input form), ideal
+#: synchronized teaching. rtrl = exact gradient (equal to structured RTRL,
+#: s5/structured); spatial = TSS prospective spatial-only learning.
+TSS_ARMS = {"tss": "one layer of independent complex leaky cells (TSS Eq. 19, ZOH), "
+                   "learned log tau, omega and complex input weights on the MFCC "
+                   "frame; shared S5-study readout; ideal synchronized teaching"}
+TSS_RULES = ("rtrl", "spatial")
+#: native S5, ONE layer, encoder and pre-norm frozen (the fixed input projection):
+#: its exact gradient equals structured forward differentiation (s5/structured).
+STRUCTURED_ARMS = ("native_s5",)
 OBJECTIVES = ("pooled_features", "per_step", "pooled_logits")
 #: the published pairing (official prospective-rqf d4bc09a, train.py)
 PUBLISHED_OBJECTIVE = {"full": "pooled_features", "spatial": "per_step"}
@@ -118,7 +130,22 @@ PUBLISHED_OBJECTIVE = {"full": "pooled_features", "spatial": "per_step"}
 
 def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
                 objective="pooled_features", norm="batch", final_norm="default",
-                lines=None, projection_seed=0):
+                lines=None, projection_seed=0, cells=None, input_map="unit_circle",
+                disc_scale=None):
+    if arm in TSS_ARMS:
+        if learning not in TSS_RULES:
+            raise ValueError(f"tss learning must be one of {TSS_RULES}")
+        if norm != "layer" or final_norm != "layer" or not cells:
+            raise ValueError("tss uses the LayerNorm readout and needs --cells")
+        readout = "pooled_features" if objective == "pooled_features" else "per_step"
+        return TSSM.BatchTSSClassifier(cells=cells, rule=learning, readout=readout,
+                                       training=training, d_output=D_OUTPUT)
+    if learning == "structured":
+        if arm not in STRUCTURED_ARMS or n_layers != 1:
+            raise ValueError("structured = native_s5 with n_layers 1 (fixed input projection)")
+        learning = "full"         # same exact gradient; the optimizer freezes the input map
+    if learning == "rtrl":
+        raise ValueError("learning 'rtrl' is defined for the tss arm only")
     if arm in TRANSPORT_ARMS:
         if learning not in TRANSPORT_RULES:
             raise ValueError(f"transport learning must be one of {TRANSPORT_RULES}")
@@ -131,7 +158,10 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
         readout = "pooled_features" if objective == "pooled_features" else "per_step"
         return TM.BatchTransportClassifier(lines=lines, rule=learning, readout=readout,
                                            training=training, d_output=D_OUTPUT,
-                                           projection_seed=projection_seed)
+                                           projection_seed=projection_seed,
+                                           input_map=input_map,
+                                           disc_scale=None if disc_scale is None
+                                           else tuple(float(v) for v in disc_scale))
     if learning in ("online", "current"):
         raise ValueError(f"learning {learning!r} is defined for the transport arm only")
     if learning not in LEARNING_RULES:
@@ -176,6 +206,35 @@ def make_optimizer(args, steps_per_epoch):
     total = max(1, steps_per_epoch * args.epochs)
     sched = optax.cosine_decay_schedule(
         init_value=args.lr, decay_steps=total, alpha=args.lr_final / args.lr)
+    if getattr(args, "arm", None) in TSS_ARMS:
+        # pole coordinates (log tau, omega) without weight decay, as in the
+        # archive's Adam; complex input weights and readout with the protocol's wd
+        def label(path, _):
+            keys = [q.key for q in path]
+            return "pole" if keys[0] == "tss" and keys[1] in ("log_tau", "omega") else "reg"
+        tx = optax.chain(
+            optax.clip_by_global_norm(args.grad_clip),
+            optax.multi_transform(
+                {"pole": optax.adamw(sched, weight_decay=0.0),
+                 "reg": optax.adamw(sched, weight_decay=args.weight_decay)},
+                lambda params: jax.tree_util.tree_map_with_path(label, params)))
+        return tx, sched, ("two groups: log_tau/omega wd=0 (clipped log_tau in "
+                           "[-2, 6] after each step), W and readout wd=%g"
+                           % args.weight_decay)
+    if getattr(args, "learning", None) == "structured":
+        # the fixed input projection: encoder and the layer's pre-norm never move
+        def label(path, _):
+            keys = [q.key for q in path]
+            frozen = keys[:2] == ["encoder", "encoder"] or keys[:3] == ["encoder", "layers_0", "norm"]
+            return "frozen" if frozen else "train"
+        tx = optax.chain(
+            optax.clip_by_global_norm(args.grad_clip),
+            optax.multi_transform(
+                {"frozen": optax.set_to_zero(),
+                 "train": optax.adamw(sched, weight_decay=args.weight_decay)},
+                lambda params: jax.tree_util.tree_map_with_path(label, params)))
+        return tx, sched, ("fixed input projection: encoder + layers_0/norm frozen "
+                           "(set_to_zero); every other parameter AdamW wd=%g" % args.weight_decay)
     if getattr(args, "arm", None) in TRANSPORT_ARMS:
         # Steering angles are periodic with no natural origin: weight decay
         # would pull every line toward theta = 0. Declared, not hidden.
@@ -307,7 +366,7 @@ def train_step(state, x, y, rng, model, label_smoothing,
         state.params)
     state = state.apply_gradients(grads=grads)
     # declared projection policy; a no-op for every arm without response leaves
-    state = state.replace(params=project_response_leaves(state.params))
+    state = state.replace(params=TSSM.clip_log_tau(project_response_leaves(state.params)))
     if new_bs is not None:
         state = state.replace(batch_stats=new_bs)
     acc = jnp.mean(jnp.argmax(logits, -1) == y)
@@ -320,13 +379,15 @@ PARAM_GROUPS = {
     "B": ("B",), "C": ("C",), "D": ("D",),
     "glu": ("out2",), "norm": ("norm",),
 }
-GLOBAL_GROUPS = ("input", "readout", "steering")
+GLOBAL_GROUPS = ("input", "readout", "steering", "memory")
 
 
 def _group_of(keys):
     """(layer index or None, group name) of a parameter path."""
     if keys[0] == "steering":
         return None, "steering"
+    if keys[0] == "tss":
+        return None, "memory"
     if keys[0] == "encoder" and keys[1] == "encoder":
         return None, "input"
     if keys[0] != "encoder":
@@ -389,7 +450,7 @@ def hybrid_train_step(state, x, y, rng, model_full, model_spatial,
     mask = exact_group_mask(state.params, exact_groups)
     grads = jax.tree_util.tree_map(lambda m, a, b: a if m else b, mask, g_full, g_sp)
     state = state.apply_gradients(grads=grads)
-    state = state.replace(params=project_response_leaves(state.params))
+    state = state.replace(params=TSSM.clip_log_tau(project_response_leaves(state.params)))
     if new_bs is not None:
         state = state.replace(batch_stats=new_bs)
     acc = jnp.mean(jnp.argmax(logits, -1) == y)
@@ -433,7 +494,11 @@ def model_options(args):
     opts = dict(learning=learning, objective=args.objective,
                 norm=args.norm, final_norm=args.final_norm)
     if args.arm in TRANSPORT_ARMS:
-        opts.update(lines=args.lines, projection_seed=args.projection_seed)
+        opts.update(lines=args.lines, projection_seed=args.projection_seed,
+                    input_map=getattr(args, "input_map", "unit_circle"),
+                    disc_scale=getattr(args, "disc_scale", None))
+    if args.arm in TSS_ARMS:
+        opts.update(cells=args.cells)
     return opts
 
 
@@ -456,13 +521,14 @@ def init_everything(args, steps_per_epoch):
     # the same objective (pooling rule) and normalisation as training
     eval_model = build_model(args.arm, args.d_model, args.ssm_size,
                              args.n_layers, training=False,
-                             **dict(model_options(args), learning="full"))
+                             **dict(model_options(args),
+                                    learning="rtrl" if args.arm in TSS_ARMS else "full"))
     dummy = jnp.zeros((2, SC.N_FRAMES, SC.N_MFCC))
     variables = model.init({"params": jax.random.PRNGKey(args.seed),
                             "dropout": jax.random.PRNGKey(args.seed + 1)},
                            dummy, jnp.ones((2, SC.N_FRAMES)), None)
     params = variables["params"]
-    if args.arm not in TRANSPORT_ARMS:
+    if args.arm not in TRANSPORT_ARMS and args.arm not in TSS_ARMS:
         assert_response_policy(params, args.arm, args.n_layers, args.ssm_size // 2)
     tx, sched, groups = make_optimizer(args, steps_per_epoch)
     state = TrainState.create(apply_fn=model.apply, params=params, tx=tx,
@@ -474,6 +540,19 @@ def arm_state_counts(args):
     """Executed carry sizes, read from the bound module, not assumed."""
     if args.arm in TRANSPORT_ARMS:
         return TM.storage_scalars(args.lines, args.learning, SC.N_FRAMES, SC.N_MFCC)
+    if args.arm in TSS_ARMS:
+        if args.learning == "rtrl":
+            return dict(SR.persistent_scalars(args.cells, SC.N_MFCC, 2),
+                        note="logical online storage of the exact rule (state, "
+                             "input traces, pole traces); training differentiates "
+                             "the same forward map in reverse mode")
+        return dict(state=2 * args.cells, total=2 * args.cells,
+                    note="spatial: no temporal eligibility")
+    if args.learning == "structured":
+        P = args.ssm_size // 2
+        return dict(SR.persistent_scalars(P, args.d_model, 3),
+                    note="logical online storage of structured exact forward "
+                         "differentiation, one native layer, fixed input map")
     m = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers, True)
     v = m.init({"params": jax.random.PRNGKey(0), "dropout":
                 jax.random.PRNGKey(1)},
@@ -501,11 +580,16 @@ def main(argv=None):
     ap.add_argument("--mode", default="train",
                     choices=["integration", "train", "evaluate"])
     ap.add_argument("--arm", default="alpha_p_s5",
-                    choices=sorted(ARMS) + sorted(TRANSPORT_ARMS))
+                    choices=sorted(ARMS) + sorted(TRANSPORT_ARMS) + sorted(TSS_ARMS))
     ap.add_argument("--lines", type=int, default=None,
                     help="transport only: number of independent transport lines")
     ap.add_argument("--projection_seed", type=int, default=0,
                     help="transport only: seed of the FIXED per-line input projections")
+    ap.add_argument("--input_map", default="disc", choices=list(TL.INPUT_MAPS),
+                    help="transport only: disc (reaching-study map, fixed training-split "
+                         "scale; primary) or unit_circle (reference)")
+    ap.add_argument("--cells", type=int, default=None,
+                    help="tss only: number of complex memory cells")
     ap.add_argument("--data_cache", required=True)
     ap.add_argument("--outdir", default="results/gp/rawat_sc10")
     ap.add_argument("--run_dir", default=None,
@@ -562,8 +646,20 @@ def main(argv=None):
             ap.error("transport needs explicit --objective and --lines")
         if args.norm != "layer" or args.final_norm != "layer":
             ap.error("transport uses the LayerNorm readout: --norm layer --final_norm layer")
-    elif args.learning in ("online", "current"):
-        ap.error(f"--learning {args.learning} is defined for the transport arm only")
+    elif args.arm in TSS_ARMS:
+        if args.learning not in TSS_RULES:
+            ap.error(f"tss learning must be one of {TSS_RULES}")
+        if args.objective is None or not args.cells:
+            ap.error("tss needs explicit --objective and --cells")
+        if args.norm != "layer" or args.final_norm != "layer":
+            ap.error("tss uses the LayerNorm readout: --norm layer --final_norm layer")
+    elif args.learning in ("online", "current", "rtrl"):
+        ap.error(f"--learning {args.learning} is defined for the transport/tss arms only")
+    elif args.learning == "structured":
+        if args.arm not in STRUCTURED_ARMS or args.n_layers != 1 or args.objective != "per_step":
+            ap.error("structured = native_s5, --n_layers 1, --objective per_step")
+        if args.norm != "layer":
+            ap.error("structured needs the causal LayerNorm (--norm layer)")
     if args.objective is None:
         if args.learning == "hybrid":
             ap.error("--learning hybrid needs an explicit --objective")
@@ -585,6 +681,18 @@ def main(argv=None):
                          f"expected {args.expect_split_scheme!r}")
     Xtr, Ytr = data["train"]
     steps_per_epoch = Xtr.shape[0] // args.batch
+    disc_info = None
+    if args.arm in TRANSPORT_ARMS and args.input_map == "disc":
+        # fixed per-line scale from the TRAINING split only (no labels): every
+        # training frame lies in the unit disc; recorded with the run
+        Pd = TM.make_projection("disc", args.projection_seed, args.lines, SC.N_MFCC,
+                                jnp.float32)
+        args.disc_scale = [float(v) for v in TL.disc_scale(Xtr, onp.asarray(Pd))]
+        disc_info = dict(scale=args.disc_scale, source="max projected radius over "
+                         "the training split", val_saturation_fraction=(
+                             TL.saturation_fraction(data["val"][0], onp.asarray(Pd),
+                                                    args.disc_scale)
+                             if "val" in data else None))
     model, eval_model, state, groups = init_everything(args, steps_per_epoch)
     if args.learning == "hybrid":
         exact_group_mask(state.params, args.exact_groups)     # validate the spec now
@@ -595,18 +703,36 @@ def main(argv=None):
                                                  state.batch_stats)
         state = state.replace(batch_stats=bs)
         print(f"[*] initialised from {args.init_from} (epoch {src_meta.get('epoch')})")
-    n_params = (TM.count_params(state.params) if args.arm in TRANSPORT_ARMS
-                else parameter_report(state.params))
+    if args.arm in TRANSPORT_ARMS:
+        n_params = TM.count_params(state.params)
+    else:
+        n_params = dict(total=sum(int(v.size) for v in jax.tree_util.tree_leaves(state.params)))
+        if args.arm not in TSS_ARMS:
+            n_params = parameter_report(state.params)
+        if args.learning == "structured":
+            fixed = (sum(int(v.size) for v in jax.tree_util.tree_leaves(state.params["encoder"]["encoder"]))
+                     + sum(int(v.size) for v in jax.tree_util.tree_leaves(
+                         state.params["encoder"]["layers_0"]["norm"])))
+            n_params = dict(n_params, fixed_input_projection=fixed,
+                            trainable=n_params["total"] - fixed)
     counts = arm_state_counts(args)
 
     run_dir = args.run_dir or make_run_dir(args.outdir, tag=args.arm)
     os.makedirs(run_dir, exist_ok=True)
-    arm_definition = TRANSPORT_ARMS.get(args.arm) or ARMS[args.arm]
+    arm_definition = (TRANSPORT_ARMS.get(args.arm) or TSS_ARMS.get(args.arm)
+                      or ARMS[args.arm])
+    if args.arm in TSS_ARMS:
+        arm_definition = dict(definition=arm_definition, cells=args.cells,
+                              init="log tau ~ U(0, log 100) frames; rate ~ U(-.8, .8) "
+                                   "rad/frame; W ~ N(0, tau/n_in)",
+                              teaching="ideal synchronized (instantaneous readout cotangent)",
+                              reference="consolidate/tss/deferred.cpp (general input)")
     if args.arm in TRANSPORT_ARMS:
         arm_definition = dict(definition=arm_definition, lines=args.lines,
                               projection_seed=args.projection_seed,
-                              input_map="unit_circle", cells=TL.NC, wind=TL.WIND,
+                              cells=TL.NC, wind=TL.WIND,
                               strength=TL.STRENGTH, width=TL.WIDTH,
+                              input_map=args.input_map, disc=disc_info,
                               reference="transport_tss_cpu/transport_step.hpp; "
                                         "transport_full.cpp sha256 e376a932")
     meta_extra = dict(arm=args.arm, arm_definition=arm_definition,
@@ -701,6 +827,7 @@ def main(argv=None):
             rng, sub = jax.random.split(rng)
             state, loss, acc, gn = step(state, xb, yb, sub)
             tot_loss += float(loss); tot_acc += float(acc); nb += 1
+        train_s = time.time() - t0          # synchronised by float(loss) above
         val = evaluate_split(state.params, state.batch_stats, eval_model,
                              Xva, Yva, args.batch, args.objective)
         improved = val["accuracy"] > best["accuracy"]
@@ -714,7 +841,8 @@ def main(argv=None):
                    train_loss=tot_loss / nb, train_acc=tot_acc / nb,
                    val_accuracy=val["accuracy"],
                    val_cross_entropy=val["cross_entropy"],
-                   grad_norm=float(gn), epoch_s=time.time() - t0,
+                   grad_norm=float(gn), epoch_s=time.time() - t0, train_s=train_s,
+                   updates=int(state.step),
                    peak_memory_bytes=peak_memory_bytes(),
                    best_val_accuracy=best["accuracy"],
                    since_improved=since_improved)

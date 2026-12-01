@@ -7,9 +7,9 @@
   "rows": {
     "transport U12 full": {
       "params": 38294,
-      "compile_s": 0.4496002910000243,
-      "step_s": 0.02024178319989005,
-      "seq_per_s": 1580.8883873518523,
+      "compile_s": 0.3884330829969258,
+      "step_s": 0.019360375000542263,
+      "seq_per_s": 1652.8605463015936,
       "memory": {
         "temp_bytes": 82584584,
         "argument_bytes": 871832,
@@ -18,9 +18,9 @@
     },
     "transport U12 online": {
       "params": 38294,
-      "compile_s": 0.2527398330003052,
-      "step_s": 0.015129824999894481,
-      "seq_per_s": 2115.027768016033,
+      "compile_s": 0.247193667000829,
+      "step_s": 0.014359200000035344,
+      "seq_per_s": 2228.536408708092,
       "memory": {
         "temp_bytes": 59293456,
         "argument_bytes": 871832,
@@ -29,9 +29,9 @@
     },
     "transport U12 current": {
       "params": 38294,
-      "compile_s": 0.2518457080004737,
-      "step_s": 0.012104616799842916,
-      "seq_per_s": 2643.619416387908,
+      "compile_s": 0.2357010830019135,
+      "step_s": 0.011615683200216154,
+      "seq_per_s": 2754.8960701170395,
       "memory": {
         "temp_bytes": 59293456,
         "argument_bytes": 871832,
@@ -40,9 +40,9 @@
     },
     "transport U12 online-streaming": {
       "params": 38294,
-      "compile_s": 0.17121495900028094,
-      "step_s": 0.02567310839986021,
-      "seq_per_s": 1246.440419352346,
+      "compile_s": 0.17604820899941842,
+      "step_s": 0.025663258400163612,
+      "seq_per_s": 1246.9188246102058,
       "memory": {
         "temp_bytes": 6386584,
         "argument_bytes": 871824,
@@ -51,9 +51,9 @@
     },
     "transport U20 full": {
       "params": 50974,
-      "compile_s": 0.34698275000118883,
-      "step_s": 0.02913703340018401,
-      "seq_per_s": 1098.25868545004,
+      "compile_s": 0.3459469590015942,
+      "step_s": 0.028725325000414158,
+      "seq_per_s": 1113.9995804934715,
       "memory": {
         "temp_bytes": 125808840,
         "argument_bytes": 1023992,
@@ -62,9 +62,9 @@
     },
     "transport U20 online": {
       "params": 50974,
-      "compile_s": 0.23028216599959705,
-      "step_s": 0.022432191799816793,
-      "seq_per_s": 1426.5213263851172,
+      "compile_s": 0.2508278749992314,
+      "step_s": 0.022522258399840213,
+      "seq_per_s": 1420.8166619839078,
       "memory": {
         "temp_bytes": 86925072,
         "argument_bytes": 1023992,
@@ -73,9 +73,9 @@
     },
     "transport U20 current": {
       "params": 50974,
-      "compile_s": 0.2266455830013001,
-      "step_s": 0.018426666600134922,
-      "seq_per_s": 1736.613609743484,
+      "compile_s": 0.23884699999689474,
+      "step_s": 0.018437458400148897,
+      "seq_per_s": 1735.5971363027768,
       "memory": {
         "temp_bytes": 86990608,
         "argument_bytes": 1023992,
@@ -84,20 +84,97 @@
     },
     "transport U20 online-streaming": {
       "params": 50974,
-      "compile_s": 0.18073725000067498,
-      "step_s": 0.028914283199992497,
-      "seq_per_s": 1106.7194638256951,
+      "compile_s": 0.18416745899958187,
+      "step_s": 0.02913235839951085,
+      "seq_per_s": 1098.4349279644075,
       "memory": {
         "temp_bytes": 8878488,
         "argument_bytes": 1023984,
         "output_bytes": 611928
       }
     },
+    "tss P10 rtrl (reverse mode)": {
+      "params": 21014,
+      "compile_s": 0.29102741699898615,
+      "step_s": 0.0025695500000438186,
+      "seq_per_s": 12453.542448854587,
+      "memory": {
+        "temp_bytes": 22293184,
+        "argument_bytes": 664472,
+        "output_bytes": 252456
+      }
+    },
+    "tss P10 spatial (reverse mode)": {
+      "params": 21014,
+      "compile_s": 0.20127133300047717,
+      "step_s": 0.002198241799487732,
+      "seq_per_s": 14557.088309146486,
+      "memory": {
+        "temp_bytes": 21391808,
+        "argument_bytes": 664472,
+        "output_bytes": 252456
+      }
+    },
+    "tss P10 rtrl-streaming": {
+      "params": 21014,
+      "compile_s": 0.14695716700225603,
+      "step_s": 0.01218695839997963,
+      "seq_per_s": 2625.757711625034,
+      "memory": {
+        "temp_bytes": 3451280,
+        "argument_bytes": 664464,
+        "output_bytes": 252456
+      }
+    },
+    "tss P109 rtrl (reverse mode)": {
+      "params": 38240,
+      "compile_s": 0.33702350000021397,
+      "step_s": 0.005296066599839833,
+      "seq_per_s": 6042.220088578147,
+      "memory": {
+        "temp_bytes": 59779904,
+        "argument_bytes": 871184,
+        "output_bytes": 459168
+      }
+    },
+    "tss P109 spatial (reverse mode)": {
+      "params": 38240,
+      "compile_s": 0.22562287500113598,
+      "step_s": 0.0035744749999139457,
+      "seq_per_s": 8952.363634035877,
+      "memory": {
+        "temp_bytes": 49956800,
+        "argument_bytes": 871184,
+        "output_bytes": 459168
+      }
+    },
+    "tss P109 rtrl-streaming": {
+      "params": 38240,
+      "compile_s": 0.1642467919991759,
+      "step_s": 0.02612853320024442,
+      "seq_per_s": 1224.7147497625567,
+      "memory": {
+        "temp_bytes": 6495376,
+        "argument_bytes": 871176,
+        "output_bytes": 459168
+      }
+    },
+    "native_s5 64/64/1 structured-streaming": {
+      "params": 37482,
+      "compile_s": 0.23599870799807832,
+      "step_s": 0.028440166800282895,
+      "seq_per_s": 1125.1692096152437,
+      "memory": {
+        "temp_bytes": 6122256,
+        "argument_bytes": 862080,
+        "output_bytes": 450288
+      }
+    },
     "native_s5 64/64/1 full": {
       "params": 37482,
-      "compile_s": 0.4306468329996278,
-      "step_s": 0.004991666600108147,
-      "seq_per_s": 6410.68455960314,
+      "compile_s": 0.3910491250026098,
+      "step_s": 0.0049046666004869625,
+      "seq_per_s": 6524.39862004542,
       "memory": {
         "temp_bytes": 47071936,
         "argument_bytes": 862088,
@@ -106,9 +183,9 @@
     },
     "native_s5 64/64/1 spatial": {
       "params": 37482,
-      "compile_s": 0.28109604100063734,
-      "step_s": 0.004096316599679994,
-      "seq_per_s": 7811.896180705333,
+      "compile_s": 0.2739676250021148,
+      "step_s": 0.004144700000324519,
+      "seq_per_s": 7720.703548506402,
       "memory": {
         "temp_bytes": 42918592,
         "argument_bytes": 862088,
@@ -117,9 +194,9 @@
     },
     "native_s5 64/64/2 full": {
       "params": 50122,
-      "compile_s": 0.4728589579990512,
-      "step_s": 0.0076637168000161186,
-      "seq_per_s": 4175.519638190793,
+      "compile_s": 0.5008199589974538,
+      "step_s": 0.007610508400102844,
+      "seq_per_s": 4204.712526112917,
       "memory": {
         "temp_bytes": 68506944,
         "argument_bytes": 1013768,
@@ -128,9 +205,9 @@
     },
     "native_s5 64/64/2 spatial": {
       "params": 50122,
-      "compile_s": 0.3587652499991236,
-      "step_s": 0.006665966800210299,
-      "seq_per_s": 4800.503956753949,
+      "compile_s": 0.35383720800018637,
+      "step_s": 0.006638324999948963,
+      "seq_per_s": 4820.4931214193375,
       "memory": {
         "temp_bytes": 60167488,
         "argument_bytes": 1013768,
@@ -139,9 +216,9 @@
     },
     "alpha_p_s5 64/64/1 full": {
       "params": 37482,
-      "compile_s": 0.4180611249994399,
-      "step_s": 0.005329216800237191,
-      "seq_per_s": 6004.634677008403,
+      "compile_s": 0.370598916997551,
+      "step_s": 0.005171100000006845,
+      "seq_per_s": 6188.238479232203,
       "memory": {
         "temp_bytes": 51028672,
         "argument_bytes": 862088,
@@ -150,9 +227,9 @@
     },
     "alpha_p_s5 64/64/1 spatial": {
       "params": 37482,
-      "compile_s": 0.3019740420004382,
-      "step_s": 0.004823191800096538,
-      "seq_per_s": 6634.610715534785,
+      "compile_s": 0.28478604200063273,
+      "step_s": 0.00467134159989655,
+      "seq_per_s": 6850.280442070146,
       "memory": {
         "temp_bytes": 45556416,
         "argument_bytes": 862088,
@@ -161,9 +238,9 @@
     },
     "alpha_p_s5 64/64/2 full": {
       "params": 50122,
-      "compile_s": 0.4729179580008349,
-      "step_s": 0.00818870839975716,
-      "seq_per_s": 3907.8201882178355,
+      "compile_s": 0.474088250000932,
+      "step_s": 0.008118800000374904,
+      "seq_per_s": 3941.469182455822,
       "memory": {
         "temp_bytes": 76420416,
         "argument_bytes": 1013768,
@@ -172,9 +249,9 @@
     },
     "alpha_p_s5 64/64/2 spatial": {
       "params": 50122,
-      "compile_s": 0.3799602090002736,
-      "step_s": 0.007145516799937468,
-      "seq_per_s": 4478.33248398213,
+      "compile_s": 0.406235625003319,
+      "step_s": 0.007017316600104096,
+      "seq_per_s": 4560.147678034836,
       "memory": {
         "temp_bytes": 65443136,
         "argument_bytes": 1013768,
@@ -183,11 +260,44 @@
     }
   },
   "sequence_length_scaling": {
+    "tss P109 rtrl (reverse mode) T161": {
+      "params": 38240,
+      "compile_s": 0.2940072910023446,
+      "step_s": 0.0049713124990375945,
+      "seq_per_s": 6436.931898003784,
+      "memory": {
+        "temp_bytes": 59779904,
+        "argument_bytes": 871184,
+        "output_bytes": 459168
+      }
+    },
+    "tss P109 rtrl-streaming T161": {
+      "params": 38240,
+      "compile_s": 0.15914574999987963,
+      "step_s": 0.026297562499166816,
+      "seq_per_s": 1216.8428157938156,
+      "memory": {
+        "temp_bytes": 6495376,
+        "argument_bytes": 871176,
+        "output_bytes": 459168
+      }
+    },
+    "native_s5 64/64/1 structured-streaming T161": {
+      "params": 37482,
+      "compile_s": 0.20095675000266056,
+      "step_s": 0.028840270499131293,
+      "seq_per_s": 1109.5596347116052,
+      "memory": {
+        "temp_bytes": 6122256,
+        "argument_bytes": 862080,
+        "output_bytes": 450288
+      }
+    },
     "transport U20 full T161": {
       "params": 50974,
-      "compile_s": 0.3295342920009716,
-      "step_s": 0.027710166500583,
-      "seq_per_s": 1154.8108164318228,
+      "compile_s": 0.3389449999995122,
+      "step_s": 0.02777697899909981,
+      "seq_per_s": 1152.0331279019597,
       "memory": {
         "temp_bytes": 125808840,
         "argument_bytes": 1023992,
@@ -196,9 +306,9 @@
     },
     "transport U20 online T161": {
       "params": 50974,
-      "compile_s": 0.23210074999951757,
-      "step_s": 0.022708041499754472,
-      "seq_per_s": 1409.1924220037204,
+      "compile_s": 0.23624283299795934,
+      "step_s": 0.023609687499629217,
+      "seq_per_s": 1355.3758388586275,
       "memory": {
         "temp_bytes": 86925072,
         "argument_bytes": 1023992,
@@ -207,9 +317,9 @@
     },
     "transport U20 online-streaming T161": {
       "params": 50974,
-      "compile_s": 0.16280320800069603,
-      "step_s": 0.028885896000247158,
-      "seq_per_s": 1107.8070764959548,
+      "compile_s": 0.16403570900001796,
+      "step_s": 0.029069541500575724,
+      "seq_per_s": 1100.8085559026185,
       "memory": {
         "temp_bytes": 8878488,
         "argument_bytes": 1023984,
@@ -218,20 +328,53 @@
     },
     "native_s5 64/64/2 full T161": {
       "params": 50122,
-      "compile_s": 0.46780508300071233,
-      "step_s": 0.007766916500258958,
-      "seq_per_s": 4120.039142809515,
+      "compile_s": 0.49295262500163517,
+      "step_s": 0.007863333499699365,
+      "seq_per_s": 4069.520897367947,
       "memory": {
         "temp_bytes": 68506944,
         "argument_bytes": 1013768,
         "output_bytes": 602208
       }
     },
+    "tss P109 rtrl (reverse mode) T322": {
+      "params": 38240,
+      "compile_s": 0.3558155419996183,
+      "step_s": 0.011470937499325373,
+      "seq_per_s": 2789.658648378302,
+      "memory": {
+        "temp_bytes": 123212224,
+        "argument_bytes": 1283344,
+        "output_bytes": 459168
+      }
+    },
+    "tss P109 rtrl-streaming T322": {
+      "params": 38240,
+      "compile_s": 0.1584309169993503,
+      "step_s": 0.052058270999623346,
+      "seq_per_s": 614.6957896513991,
+      "memory": {
+        "temp_bytes": 7020304,
+        "argument_bytes": 1283336,
+        "output_bytes": 459168
+      }
+    },
+    "native_s5 64/64/1 structured-streaming T322": {
+      "params": 37482,
+      "compile_s": 0.19931866700062528,
+      "step_s": 0.05791362499985553,
+      "seq_per_s": 552.547004268509,
+      "memory": {
+        "temp_bytes": 6706192,
+        "argument_bytes": 1274240,
+        "output_bytes": 450288
+      }
+    },
     "transport U20 full T322": {
       "params": 50974,
-      "compile_s": 0.3448427499988611,
-      "step_s": 0.0609447500000897,
-      "seq_per_s": 525.0657357680998,
+      "compile_s": 0.3571522089987411,
+      "step_s": 0.061116875000152504,
+      "seq_per_s": 523.5869798630927,
       "memory": {
         "temp_bytes": 251476424,
         "argument_bytes": 1436152,
@@ -240,9 +383,9 @@
     },
     "transport U20 online T322": {
       "params": 50974,
-      "compile_s": 0.24171754100098042,
-      "step_s": 0.045298375000129454,
-      "seq_per_s": 706.427106930625,
+      "compile_s": 0.2591482499992708,
+      "step_s": 0.04496737500085146,
+      "seq_per_s": 711.6270407021552,
       "memory": {
         "temp_bytes": 173849616,
         "argument_bytes": 1436152,
@@ -251,9 +394,9 @@
     },
     "transport U20 online-streaming T322": {
       "params": 50974,
-      "compile_s": 0.17162158400060434,
-      "step_s": 0.057798916500360065,
-      "seq_per_s": 553.6435964124112,
+      "compile_s": 0.16995987500195042,
+      "step_s": 0.05789587500112248,
+      "seq_per_s": 552.716406814468,
       "memory": {
         "temp_bytes": 11351448,
         "argument_bytes": 1436144,
@@ -262,20 +405,53 @@
     },
     "native_s5 64/64/2 full T322": {
       "params": 50122,
-      "compile_s": 0.5023454999991372,
-      "step_s": 0.012626896000256238,
-      "seq_per_s": 2534.272872711601,
+      "compile_s": 0.5164255830022739,
+      "step_s": 0.012730291999105248,
+      "seq_per_s": 2513.6893955181176,
       "memory": {
         "temp_bytes": 139192384,
         "argument_bytes": 1425928,
         "output_bytes": 602208
       }
     },
+    "tss P109 rtrl (reverse mode) T644": {
+      "params": 38240,
+      "compile_s": 0.3882941670017317,
+      "step_s": 0.02203118750003341,
+      "seq_per_s": 1452.4863900301093,
+      "memory": {
+        "temp_bytes": 250075968,
+        "argument_bytes": 2107664,
+        "output_bytes": 459168
+      }
+    },
+    "tss P109 rtrl-streaming T644": {
+      "params": 38240,
+      "compile_s": 0.15321050000056857,
+      "step_s": 0.10356452049927611,
+      "seq_per_s": 308.98612619196814,
+      "memory": {
+        "temp_bytes": 8668944,
+        "argument_bytes": 2107656,
+        "output_bytes": 459168
+      }
+    },
+    "native_s5 64/64/1 structured-streaming T644": {
+      "params": 37482,
+      "compile_s": 0.19081862500024727,
+      "step_s": 0.11524716700114368,
+      "seq_per_s": 277.66409216534095,
+      "memory": {
+        "temp_bytes": 7830544,
+        "argument_bytes": 2098560,
+        "output_bytes": 450288
+      }
+    },
     "transport U20 full T644": {
       "params": 50974,
-      "compile_s": 0.3288906670004508,
-      "step_s": 0.12094997950043762,
-      "seq_per_s": 264.57218208858166,
+      "compile_s": 0.34364645799723803,
+      "step_s": 0.12073322899959749,
+      "seq_per_s": 265.047164439764,
       "memory": {
         "temp_bytes": 502811592,
         "argument_bytes": 2260472,
@@ -284,9 +460,9 @@
     },
     "transport U20 online T644": {
       "params": 50974,
-      "compile_s": 0.260401625000668,
-      "step_s": 0.09168570850033575,
-      "seq_per_s": 349.0184078130652,
+      "compile_s": 0.2489845830023114,
+      "step_s": 0.09082997900077316,
+      "seq_per_s": 352.30658811148254,
       "memory": {
         "temp_bytes": 347698704,
         "argument_bytes": 2260472,
@@ -295,9 +471,9 @@
     },
     "transport U20 online-streaming T644": {
       "params": 50974,
-      "compile_s": 0.16822849999880418,
-      "step_s": 0.11628887500046403,
-      "seq_per_s": 275.17679571560313,
+      "compile_s": 0.1768410410004435,
+      "step_s": 0.11495320850008284,
+      "seq_per_s": 278.3741351593239,
       "memory": {
         "temp_bytes": 16297368,
         "argument_bytes": 2260464,
@@ -306,9 +482,9 @@
     },
     "native_s5 64/64/2 full T644": {
       "params": 50122,
-      "compile_s": 0.5692184999988967,
-      "step_s": 0.024811250000311702,
-      "seq_per_s": 1289.737518246682,
+      "compile_s": 0.5869982080002956,
+      "step_s": 0.027391249999709544,
+      "seq_per_s": 1168.2562862351783,
       "memory": {
         "temp_bytes": 280563264,
         "argument_bytes": 2250248,
@@ -317,7 +493,7 @@
     }
   },
   "storage_scalars_per_sequence": {
-    "U12 full": {
+    "transport U12 full": {
       "forward_registers": 288,
       "credit_registers": 0,
       "payload_and_orientation": 48,
@@ -325,7 +501,7 @@
       "reverse_tape": 46656,
       "fixed_projection": 480
     },
-    "U12 online": {
+    "transport U12 online": {
       "forward_registers": 288,
       "credit_registers": 144,
       "payload_and_orientation": 48,
@@ -333,7 +509,7 @@
       "reverse_tape": 0,
       "fixed_projection": 480
     },
-    "U12 current": {
+    "transport U12 current": {
       "forward_registers": 288,
       "credit_registers": 0,
       "payload_and_orientation": 48,
@@ -341,7 +517,7 @@
       "reverse_tape": 0,
       "fixed_projection": 480
     },
-    "U20 full": {
+    "transport U20 full": {
       "forward_registers": 480,
       "credit_registers": 0,
       "payload_and_orientation": 80,
@@ -349,7 +525,7 @@
       "reverse_tape": 77760,
       "fixed_projection": 800
     },
-    "U20 online": {
+    "transport U20 online": {
       "forward_registers": 480,
       "credit_registers": 240,
       "payload_and_orientation": 80,
@@ -357,13 +533,67 @@
       "reverse_tape": 0,
       "fixed_projection": 800
     },
-    "U20 current": {
+    "transport U20 current": {
       "forward_registers": 480,
       "credit_registers": 0,
       "payload_and_orientation": 80,
       "persistent": 560,
       "reverse_tape": 0,
       "fixed_projection": 800
+    },
+    "tss P10 rtrl": {
+      "state": 20,
+      "input_traces": 400,
+      "pole_traces": 40,
+      "total": 460
+    },
+    "tss P10 spatial": {
+      "state": 20,
+      "total": 20
+    },
+    "tss P109 rtrl": {
+      "state": 218,
+      "input_traces": 4360,
+      "pole_traces": 436,
+      "total": 5014
+    },
+    "tss P109 spatial": {
+      "state": 218,
+      "total": 218
+    },
+    "tss P177 rtrl": {
+      "state": 354,
+      "input_traces": 7080,
+      "pole_traces": 708,
+      "total": 8142
+    },
+    "tss P177 spatial": {
+      "state": 354,
+      "total": 354
+    },
+    "native_s5 64/64/1 structured": {
+      "state": 64,
+      "input_traces": 4096,
+      "pole_traces": 192,
+      "total": 4352
+    },
+    "native_s5 64/64/1 forward state": {
+      "state": 64,
+      "total": 64
+    },
+    "alpha_p_s5 64/64/1 forward state": {
+      "state": 64,
+      "delayed_input": 64,
+      "total": 128
+    },
+    "native_s5 64/64/2 forward state": {
+      "state": 128,
+      "total": 128
+    },
+    "alpha_p_s5 64/64/2 forward state": {
+      "state": 128,
+      "delayed_input": 128,
+      "total": 256
     }
   },
   "passed": true
