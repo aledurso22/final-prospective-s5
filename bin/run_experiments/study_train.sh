@@ -8,7 +8,8 @@
 # wd 1e-4 (recurrent pole/steering coordinates excluded where declared), batch
 # 32, cosine to 1e-6 over EPOCHS (300), early stop after PATIENCE (20) epochs,
 # best-validation checkpoint. The test split is never read.
-# RESUME=1 continues an interrupted group from its "last" checkpoints.
+# RESUME=1 continues an interrupted group from its "last" checkpoints; arms whose
+# summary.json says completed (early stop or EPOCHS reached) are not restarted.
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/study_common.sh"
 study_require_commit
 : "${GROUP:?set GROUP (preset name or a new name with ARMS)}"
@@ -51,6 +52,10 @@ for i in "${!A[@]}"; do
   name="$("$PY" -m experiments.transport.arms name --n_layers "$N_LAYERS" "$spec")"
   mapfile -t flags < <("$PY" -m experiments.transport.arms flags --n_layers "$N_LAYERS" "$spec")
   dir="$ROOT/$name"; mkdir -p "$dir"
+  if [[ "${RESUME:-0}" == 1 && -f "$dir/summary.json" ]] && "$PY" -c \
+       'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("completed") else 1)' "$dir/summary.json"; then
+    echo "  $name: already completed; not restarted"; echo PASS > "$ROOT/status/$name"; continue
+  fi
   extra=(); [[ -n "${MAX_EPOCHS_THIS_JOB:-}" ]] && extra=(--max_epochs_this_job "$MAX_EPOCHS_THIS_JOB")
   ( export CUDA_VISIBLE_DEVICES="$gpu" JAX_PLATFORMS=cuda JAX_ENABLE_X64=0
     if "$PY" -u -m experiments.gp.rawat_benchmark --mode train --data_cache "$DISJOINT" \

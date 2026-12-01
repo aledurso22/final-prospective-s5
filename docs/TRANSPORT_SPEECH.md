@@ -162,3 +162,23 @@ The full suite also passes in a fresh minimal venv containing only the pinned pa
    - a slowed transport clock;
    - learned projections and stacked transport layers.
 4. The pilot uses one seed, which is feasibility, not a conclusion.
+
+## 7. Batch jobs (pgi15-gpu9)
+
+`slurm/` holds standalone Slurm jobs; each takes the full commit as its first
+argument and stops unless the checkout at `/Local/durso/final-prospective-s5-transport`
+is exactly that commit with no modified tracked file. GPUs are the ones Slurm
+allocates (`CUDA_VISIBLE_DEVICES`), one per arm.
+
+| Job | Command | Resources |
+|---|---|---|
+| environment + data | `sbatch slurm/setup.sbatch <sha>` | 1 GPU, 4 h |
+| correctness gate | `sbatch slurm/gate.sbatch <sha>` | 1 GPU, 8 h |
+| profiling (needs PASS gate) | `sbatch slurm/profile.sbatch <sha>` | 4 GPUs held, 4 h |
+| one group (needs PASS gate) | `sbatch slurm/train.sbatch <sha> <group> [seed]` | 4 GPUs, 24 h |
+| whole chain | `bash slurm/submit_campaign.sh <sha>` | setup → gate → profile → g1 → g2 → g3 → g4 |
+
+Resubmitting a training job for a group whose directory exists resumes it: every
+unfinished arm continues from its `last` checkpoint, and arms that already
+completed are not restarted. A group directory started at another commit is
+refused. Job logs: `/Users/durso/s5-runs/transport-study/slurm/<job-name>-<jobid>.out`.
