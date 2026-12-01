@@ -56,6 +56,8 @@ from s5.response_projection import ALL_RESPONSE_LEAF_NAMES
 from s5.response_projection import \
     project_response_leaves as shared_project_response_leaves
 from s5.ssm_init import make_DPLR_HiPPO
+from s5.transport import line as TL
+from s5.transport import model as TM
 
 #: Appendix E.3 defaults for the depth-4 width-32 MFCC row of Table 6
 HIPPO_BLOCKS = 8
@@ -99,14 +101,39 @@ def ssm_kwargs(d_model, ssm_size, blocks=HIPPO_BLOCKS, conj_sym=True):
 
 #: Learning rules and objectives (four-arm online-learning study). The
 #: defaults reproduce every earlier run of this runner exactly.
-LEARNING_RULES = ("full", "spatial", "hybrid")
+LEARNING_RULES = ("full", "spatial", "hybrid", "online", "current")
+#: one recurrent layer of independent prospective transport lines (s5/transport).
+#: Its rules: full = BPTT through the two-register program, online = exact
+#: historical steering credit (w register), current = the archive's
+#: approximate current-write-only control. spatial/hybrid are S5-only.
+TRANSPORT_ARMS = {"transport": "U independent 12-cell prospective transport lines "
+                               "(transport_full.cpp mode 1), fixed per-line "
+                               "projections to the unit circle, trainable steering "
+                               "angles, shared S5-study readout"}
+TRANSPORT_RULES = ("full", "online", "current")
 OBJECTIVES = ("pooled_features", "per_step", "pooled_logits")
 #: the published pairing (official prospective-rqf d4bc09a, train.py)
 PUBLISHED_OBJECTIVE = {"full": "pooled_features", "spatial": "per_step"}
 
 
 def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
-                objective="pooled_features", norm="batch", final_norm="default"):
+                objective="pooled_features", norm="batch", final_norm="default",
+                lines=None, projection_seed=0):
+    if arm in TRANSPORT_ARMS:
+        if learning not in TRANSPORT_RULES:
+            raise ValueError(f"transport learning must be one of {TRANSPORT_RULES}")
+        if objective not in OBJECTIVES:
+            raise ValueError(f"objective must be one of {OBJECTIVES}")
+        if norm != "layer" or final_norm != "layer":
+            raise ValueError("transport uses the LayerNorm readout: norm=layer, final_norm=layer")
+        if not lines:
+            raise ValueError("transport needs --lines")
+        readout = "pooled_features" if objective == "pooled_features" else "per_step"
+        return TM.BatchTransportClassifier(lines=lines, rule=learning, readout=readout,
+                                           training=training, d_output=D_OUTPUT,
+                                           projection_seed=projection_seed)
+    if learning in ("online", "current"):
+        raise ValueError(f"learning {learning!r} is defined for the transport arm only")
     if learning not in LEARNING_RULES:
         raise ValueError(f"learning must be one of {LEARNING_RULES}")
     if objective not in OBJECTIVES:
@@ -149,6 +176,19 @@ def make_optimizer(args, steps_per_epoch):
     total = max(1, steps_per_epoch * args.epochs)
     sched = optax.cosine_decay_schedule(
         init_value=args.lr, decay_steps=total, alpha=args.lr_final / args.lr)
+    if getattr(args, "arm", None) in TRANSPORT_ARMS:
+        # Steering angles are periodic with no natural origin: weight decay
+        # would pull every line toward theta = 0. Declared, not hidden.
+        def label(path, _):
+            return "steering" if path[0].key == "steering" else "reg"
+        tx = optax.chain(
+            optax.clip_by_global_norm(args.grad_clip),
+            optax.multi_transform(
+                {"steering": optax.adamw(sched, weight_decay=0.0),
+                 "reg": optax.adamw(sched, weight_decay=args.weight_decay)},
+                lambda params: jax.tree_util.tree_map_with_path(label, params)))
+        return tx, sched, ("two groups: steering angles wd=0, readout wd=%g"
+                           % args.weight_decay)
     if args.ssm_weight_decay is None:
         tx = optax.chain(optax.clip_by_global_norm(args.grad_clip),
                          optax.adamw(sched, weight_decay=args.weight_decay))
@@ -280,11 +320,13 @@ PARAM_GROUPS = {
     "B": ("B",), "C": ("C",), "D": ("D",),
     "glu": ("out2",), "norm": ("norm",),
 }
-GLOBAL_GROUPS = ("input", "readout")
+GLOBAL_GROUPS = ("input", "readout", "steering")
 
 
 def _group_of(keys):
     """(layer index or None, group name) of a parameter path."""
+    if keys[0] == "steering":
+        return None, "steering"
     if keys[0] == "encoder" and keys[1] == "encoder":
         return None, "input"
     if keys[0] != "encoder":
@@ -388,8 +430,11 @@ def peak_memory_bytes():
 
 def model_options(args):
     learning = "full" if args.learning == "hybrid" else args.learning
-    return dict(learning=learning, objective=args.objective,
+    opts = dict(learning=learning, objective=args.objective,
                 norm=args.norm, final_norm=args.final_norm)
+    if args.arm in TRANSPORT_ARMS:
+        opts.update(lines=args.lines, projection_seed=args.projection_seed)
+    return opts
 
 
 def make_step(args, model):
@@ -417,7 +462,8 @@ def init_everything(args, steps_per_epoch):
                             "dropout": jax.random.PRNGKey(args.seed + 1)},
                            dummy, jnp.ones((2, SC.N_FRAMES)), None)
     params = variables["params"]
-    assert_response_policy(params, args.arm, args.n_layers, args.ssm_size // 2)
+    if args.arm not in TRANSPORT_ARMS:
+        assert_response_policy(params, args.arm, args.n_layers, args.ssm_size // 2)
     tx, sched, groups = make_optimizer(args, steps_per_epoch)
     state = TrainState.create(apply_fn=model.apply, params=params, tx=tx,
                               batch_stats=variables.get("batch_stats"))
@@ -426,6 +472,8 @@ def init_everything(args, steps_per_epoch):
 
 def arm_state_counts(args):
     """Executed carry sizes, read from the bound module, not assumed."""
+    if args.arm in TRANSPORT_ARMS:
+        return TM.storage_scalars(args.lines, args.learning, SC.N_FRAMES, SC.N_MFCC)
     m = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers, True)
     v = m.init({"params": jax.random.PRNGKey(0), "dropout":
                 jax.random.PRNGKey(1)},
@@ -452,7 +500,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", default="train",
                     choices=["integration", "train", "evaluate"])
-    ap.add_argument("--arm", default="alpha_p_s5", choices=sorted(ARMS))
+    ap.add_argument("--arm", default="alpha_p_s5",
+                    choices=sorted(ARMS) + sorted(TRANSPORT_ARMS))
+    ap.add_argument("--lines", type=int, default=None,
+                    help="transport only: number of independent transport lines")
+    ap.add_argument("--projection_seed", type=int, default=0,
+                    help="transport only: seed of the FIXED per-line input projections")
     ap.add_argument("--data_cache", required=True)
     ap.add_argument("--outdir", default="results/gp/rawat_sc10")
     ap.add_argument("--run_dir", default=None,
@@ -502,6 +555,15 @@ def main(argv=None):
                     choices=list(SC.SPLIT_SCHEMES),
                     help="refuse a cache whose manifest records another split")
     args = ap.parse_args(argv)
+    if args.arm in TRANSPORT_ARMS:
+        if args.learning not in TRANSPORT_RULES:
+            ap.error(f"transport learning must be one of {TRANSPORT_RULES}")
+        if args.objective is None or not args.lines:
+            ap.error("transport needs explicit --objective and --lines")
+        if args.norm != "layer" or args.final_norm != "layer":
+            ap.error("transport uses the LayerNorm readout: --norm layer --final_norm layer")
+    elif args.learning in ("online", "current"):
+        ap.error(f"--learning {args.learning} is defined for the transport arm only")
     if args.objective is None:
         if args.learning == "hybrid":
             ap.error("--learning hybrid needs an explicit --objective")
@@ -533,12 +595,21 @@ def main(argv=None):
                                                  state.batch_stats)
         state = state.replace(batch_stats=bs)
         print(f"[*] initialised from {args.init_from} (epoch {src_meta.get('epoch')})")
-    n_params = parameter_report(state.params)
+    n_params = (TM.count_params(state.params) if args.arm in TRANSPORT_ARMS
+                else parameter_report(state.params))
     counts = arm_state_counts(args)
 
     run_dir = args.run_dir or make_run_dir(args.outdir, tag=args.arm)
     os.makedirs(run_dir, exist_ok=True)
-    meta_extra = dict(arm=args.arm, arm_definition=ARMS[args.arm],
+    arm_definition = TRANSPORT_ARMS.get(args.arm) or ARMS[args.arm]
+    if args.arm in TRANSPORT_ARMS:
+        arm_definition = dict(definition=arm_definition, lines=args.lines,
+                              projection_seed=args.projection_seed,
+                              input_map="unit_circle", cells=TL.NC, wind=TL.WIND,
+                              strength=TL.STRENGTH, width=TL.WIDTH,
+                              reference="transport_tss_cpu/transport_step.hpp; "
+                                        "transport_full.cpp sha256 e376a932")
+    meta_extra = dict(arm=args.arm, arm_definition=arm_definition,
                       backend=backend, params=n_params, state_counts=counts,
                       optimizer_groups=groups,
                       steps_per_epoch=steps_per_epoch,

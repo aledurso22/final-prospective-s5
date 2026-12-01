@@ -1,0 +1,169 @@
+"""One recurrent layer of independent transport lines + the S5 study's readout.
+
+    x (T, 20 MFCC) --fixed P_u, unit circle--> (X_u, Y_u) (T, U)
+      --U independent 12-cell transport lines, steering theta_u (trainable)-->
+    R (T, 24 U) --LayerNorm -> Dense(64) -> Dense(256) -> GELU -> dropout -> Dense(10)
+
+The readout is the SAME module stack, with the same parameter names, as
+`s5.rawat_model.RawatClassifier` with final_norm="layer", so the head, the
+objective and the evaluation are shared with the controlled S5 arms and only
+the recurrent block differs. Nothing upstream of the lines is trainable: the
+projection P is a constant generated from `projection_seed` and recorded with
+every run. The exact online identity covers theta only because the inputs to
+the lines carry no parameters.
+"""
+from __future__ import annotations
+
+import jax
+import jax.numpy as jnp
+from flax import linen as nn
+
+from s5.transport import line as TL
+
+
+class TransportClassifier(nn.Module):
+    lines: int
+    n_in: int = 20
+    d_output: int = 10
+    readout_width: int = 64
+    mlp_hidden: int = 256
+    mlp_dropout: float = 0.1
+    training: bool = True
+    rule: str = "online"               #: full | online | current
+    readout: str = "per_step"          #: per_step | pooled_features
+    projection_seed: int = 0
+    input_map: str = "unit_circle"
+
+    def setup(self):
+        if self.rule not in TL.RULES:
+            raise ValueError(f"rule must be one of {TL.RULES}")
+        if self.readout not in ("per_step", "pooled_features"):
+            raise ValueError(f"unknown readout {self.readout!r}")
+        self.steering = self.param(
+            "steering", lambda k, s: TL.init_theta(k, s[0]), (self.lines,))
+        self.readout_norm = nn.LayerNorm()
+        self.readout_proj = nn.Dense(self.readout_width)
+        self.mlp_in = nn.Dense(self.mlp_hidden)
+        self.mlp_out = nn.Dense(self.d_output)
+        self.drop = nn.Dropout(self.mlp_dropout, broadcast_dims=[0],
+                               deterministic=not self.training)
+
+    def projection(self, dtype):
+        return TL.init_projection(jax.random.PRNGKey(self.projection_seed),
+                                  self.lines, self.n_in, dtype)
+
+    def encode(self, x):
+        X, Y = TL.project(x, self.projection(x.dtype), self.input_map)
+        theta = self.steering.astype(x.dtype)
+        feat = TL.bank(theta, X, Y, rule=self.rule)          # (T, U, 24)
+        return feat.reshape(x.shape[0], self.lines * TL.FEATURES)
+
+    def __call__(self, x, integration_timesteps=None, lengths=None):
+        if lengths is not None:
+            raise ValueError("variable lengths are not used by this study")
+        z = self.readout_proj(self.readout_norm(self.encode(x)))      # (T, 64)
+        if self.readout == "per_step":
+            return self.mlp_out(self.drop(nn.gelu(self.mlp_in(z))))   # (T, C)
+        z = jnp.mean(z, axis=0)
+        return self.mlp_out(self.drop(nn.gelu(self.mlp_in(z))))       # (C,)
+
+
+BatchTransportClassifier = nn.vmap(
+    TransportClassifier,
+    in_axes=(0, 0, 0), out_axes=0,
+    variable_axes={"params": None, "dropout": None},
+    split_rngs={"params": False, "dropout": True}, axis_name="batch")
+
+
+def count_params(params):
+    leaves = jax.tree_util.tree_leaves(params)
+    steering = int(params["steering"].size)
+    return dict(total=sum(int(v.size) for v in leaves), steering=steering,
+                readout=sum(int(v.size) for v in leaves) - steering)
+
+
+def storage_scalars(lines, rule, T=161, n_in=20):
+    """Per-sequence recurrent storage of the transport block, in scalars.
+
+    Logical accounting of the implementation in `line.py` / `streaming_grad`:
+    two forward registers h, l (24 per line), the historical register w
+    (12 per line, exact rule only), the previous projected payload (2 per line,
+    each line has its own projection) and the cached orientation cos/sin
+    (2 per line). Full BPTT keeps the forward registers of every tick for the
+    reverse pass; the online rules keep none. The fixed projection (2 n_in
+    per line) is a constant shared by all sequences.
+    """
+    forward = 24 * lines
+    credit = 12 * lines if rule == "online" else 0
+    other = 4 * lines
+    tape = 24 * lines * (T + 1) if rule == "full" else 0
+    return dict(forward_registers=forward, credit_registers=credit,
+                payload_and_orientation=other, persistent=forward + credit + other,
+                reverse_tape=tape, fixed_projection=2 * n_in * lines)
+
+
+# -- a streaming implementation of the exact online rule --------------------------
+
+def _head(hp, r, mask=None):
+    """The readout of one time step, written out (flax defaults: LN eps 1e-6,
+    tanh-approximate GELU). Matches TransportClassifier's head exactly."""
+    mu = r.mean(-1, keepdims=True)
+    var = ((r - mu) ** 2).mean(-1, keepdims=True)
+    z = (r - mu) / jnp.sqrt(var + 1e-6) * hp["readout_norm"]["scale"] + hp["readout_norm"]["bias"]
+    z = z @ hp["readout_proj"]["kernel"] + hp["readout_proj"]["bias"]
+    return z
+
+
+def _mlp(hp, z, mask=None):
+    a = jax.nn.gelu(z @ hp["mlp_in"]["kernel"] + hp["mlp_in"]["bias"], approximate=True)
+    if mask is not None:
+        a = a * mask
+    return a @ hp["mlp_out"]["kernel"] + hp["mlp_out"]["bias"]
+
+
+def streaming_grad(params, x, y, cfg, P, objective="per_step", label_smoothing=0.1,
+                   dropout_mask=None):
+    """Loss and exact gradient of ONE sequence in a single forward sweep.
+
+    Nothing indexed by time is stored: the carry is the line state (h, l, w,
+    previous payload) plus running gradient accumulators. The head's
+    vector-Jacobian product is taken at every tick and contracted with b w at
+    once. per_step objective only: under pooled_features the readout pools
+    proj(LayerNorm(R_t)), whose cotangent is known only at the end, so an
+    exact stream would need a (64 x U) accumulator; that objective uses the
+    (equally exact) custom-VJP rule instead.
+    Returns (loss, grads) with the parameter tree of TransportClassifier.
+    """
+    if objective != "per_step":
+        raise NotImplementedError("streaming_grad implements the per_step objective")
+    theta = params["steering"].astype(x.dtype)
+    hp = {k: v for k, v in params.items() if k != "steering"}
+    X, Y = TL.project(x, P.astype(x.dtype), cfg.get("input_map", "unit_circle"))
+    T, U = X.shape
+    C = hp["mlp_out"]["bias"].shape[0]
+    target = (1 - label_smoothing) * jax.nn.one_hot(y, C) + label_smoothing / C
+    chi = jnp.arctan2(Y[0], X[0])
+    phi = TL.WIND * theta + chi
+    ac, as_ = jnp.cos(phi), jnp.sin(phi)
+    PX, PY = TL.payload(X), TL.payload(Y)
+    zeros_hp = jax.tree_util.tree_map(jnp.zeros_like, hp)
+
+    def tick(carry, inp):
+        field, lx, ly, acc = carry
+        xx, yy, px, py = inp
+        field, f, r = TL.step(field, TL.clock(theta, xx, yy), ac, as_, px, py, lx, ly, 3)
+        R, Rw = f.reshape(-1), r.reshape(U, TL.FEATURES)
+
+        def loss_t(hp_, R_):
+            logits = _mlp(hp_, _head(hp_, R_), dropout_mask)
+            return -jnp.sum(target * jax.nn.log_softmax(logits)) / T
+        l, (ghp, gR) = jax.value_and_grad(loss_t, argnums=(0, 1))(hp, R)
+        gth = jnp.einsum("uj,uj->u", gR.reshape(U, TL.FEATURES), Rw)
+        acc = dict(loss=acc["loss"] + l, hp=jax.tree_util.tree_map(jnp.add, acc["hp"], ghp),
+                   theta=acc["theta"] + gth)
+        return (field, px, py, acc), None
+
+    acc0 = dict(loss=jnp.zeros((), x.dtype), hp=zeros_hp, theta=jnp.zeros_like(theta))
+    field0 = jnp.zeros((U, TL.NC, 3), x.dtype)
+    (_, _, _, acc), _ = jax.lax.scan(tick, (field0, PX[0], PY[0], acc0), (X, Y, PX, PY))
+    return acc["loss"], dict(acc["hp"], steering=acc["theta"])

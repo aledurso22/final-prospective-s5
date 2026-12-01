@@ -1,0 +1,124 @@
+{
+  "precision": "float32",
+  "backend": "cpu",
+  "jax": "0.11.1",
+  "tolerance": 0.0002,
+  "oracle": {
+    "skipped": "needs TRANSPORT_REFERENCE_ROOT and float64"
+  },
+  "classifier": [
+    {
+      "lines": 1,
+      "objective": "pooled_features",
+      "online_vs_full_all": 6.322779455558702e-08,
+      "online_vs_full_steering": 2.448136683597113e-06,
+      "current_vs_full_steering": 0.6992586255073547
+    },
+    {
+      "lines": 1,
+      "objective": "per_step",
+      "online_vs_full_all": 2.3235724455616946e-08,
+      "online_vs_full_steering": 1.971203528228216e-05,
+      "current_vs_full_steering": 1.583986520767212
+    },
+    {
+      "lines": 1,
+      "objective": "pooled_logits",
+      "online_vs_full_all": 1.8512578137119817e-08,
+      "online_vs_full_steering": 1.0655987352947704e-05,
+      "current_vs_full_steering": 0.8184301257133484
+    },
+    {
+      "lines": 4,
+      "objective": "pooled_features",
+      "online_vs_full_all": 1.449383546514582e-07,
+      "online_vs_full_steering": 3.7311858704924816e-06,
+      "current_vs_full_steering": 0.9612802863121033
+    },
+    {
+      "lines": 4,
+      "objective": "per_step",
+      "online_vs_full_all": 9.327671790515524e-08,
+      "online_vs_full_steering": 3.7957734093652107e-06,
+      "current_vs_full_steering": 1.0371085405349731
+    },
+    {
+      "lines": 4,
+      "objective": "pooled_logits",
+      "online_vs_full_all": 6.397493024223877e-08,
+      "online_vs_full_steering": 2.7490698357723886e-06,
+      "current_vs_full_steering": 1.0506764650344849
+    },
+    {
+      "lines": 16,
+      "objective": "pooled_features",
+      "online_vs_full_all": 1.1350495299211616e-07,
+      "online_vs_full_steering": 2.640795173647348e-06,
+      "current_vs_full_steering": 1.028130292892456
+    },
+    {
+      "lines": 16,
+      "objective": "per_step",
+      "online_vs_full_all": 9.776748299827887e-08,
+      "online_vs_full_steering": 4.3024310798500665e-06,
+      "current_vs_full_steering": 0.9866049885749817
+    },
+    {
+      "lines": 16,
+      "objective": "pooled_logits",
+      "online_vs_full_all": 9.035930048639784e-08,
+      "online_vs_full_steering": 3.904695859091589e-06,
+      "current_vs_full_steering": 0.9814664125442505
+    },
+    {
+      "lines": 32,
+      "objective": "pooled_features",
+      "online_vs_full_all": 9.957696534002025e-08,
+      "online_vs_full_steering": 3.192667918483494e-06,
+      "current_vs_full_steering": 0.9768266677856445
+    },
+    {
+      "lines": 32,
+      "objective": "per_step",
+      "online_vs_full_all": 9.719001070607192e-08,
+      "online_vs_full_steering": 4.024768259114353e-06,
+      "current_vs_full_steering": 0.9551675915718079
+    },
+    {
+      "lines": 32,
+      "objective": "pooled_logits",
+      "online_vs_full_all": 8.819182539809844e-08,
+      "online_vs_full_steering": 3.7185395740380045e-06,
+      "current_vs_full_steering": 0.9469479918479919
+    }
+  ],
+  "streaming": [
+    {
+      "lines": 2,
+      "loss_rel_err": 2.9152440106372524e-07,
+      "grad_rel_err": 4.166436156083364e-07
+    },
+    {
+      "lines": 16,
+      "loss_rel_err": 9.216280716373149e-08,
+      "grad_rel_err": 4.601714067575813e-07
+    }
+  ],
+  "real_batch": {
+    "cache": "/Users/alessandrodurso/Documents/rqf-data/s5-online-caches/sc10_mfcc_speaker_disjoint",
+    "batch": 32,
+    "lines": 20,
+    "T": 161,
+    "courant_min": 0.31578943133354187,
+    "courant_max": 1.0,
+    "feature_max_abs": 1.020301342010498,
+    "response_max_abs": 7.527309894561768,
+    "finite": true,
+    "online_vs_full_all": 4.0270020207344714e-08,
+    "online_vs_full_steering": 3.957569788326509e-06,
+    "current_vs_full_steering": 0.9538049101829529,
+    "steering_grad_norm": 0.052234627306461334
+  },
+  "passed": true,
+  "failures": []
+}

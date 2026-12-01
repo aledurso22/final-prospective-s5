@@ -5,6 +5,10 @@
 # (2 GPUs), or selective-temporal-credit diagnostics "native_s5:hybrid:poles"
 # (exact BPTT gradient for the named groups, spatial-only elsewhere; groups
 # poles,B,C,D,glu,norm,input,readout, '+'-joined, optionally L<i>.-qualified).
+# Transport arms (PROTOCOL=controlled only): "transport:<rule>:<lines>", rule
+# full (BPTT) | online (exact historical steering credit) | current (the
+# archive's approximate current-write-only control); PROJECTION_SEED (default 0)
+# fixes the per-line input projections.
 # The number of distinct GPU tokens must equal the number of arms.
 # INIT_FROM=<run_dir>:<checkpoint> starts every arm from that checkpoint.
 # Refuses to start unless a gate job PASSED at this commit.
@@ -45,9 +49,15 @@ read -r -a ARMS <<< "${ARMS:-native_s5:full native_s5:spatial alpha_p_s5:full al
 N_ARMS="${#ARMS[@]}"
 [[ "$N_ARMS" -ge 1 && "${#UNIQUE[@]}" == "$N_ARMS" && "${#TOKENS[@]}" == "$N_ARMS" ]] || {
   echo "FAIL: need exactly $N_ARMS distinct GPU tokens (one per arm), got '${CUDA_VISIBLE_DEVICES:-}'" >&2; exit 1; }
+HAS_TRANSPORT=0
 for a in "${ARMS[@]}"; do
   IFS=: read -r arm rule groups <<< "$a"
-  case "$arm" in native_s5|alpha_p_s5) ;; *) echo "FAIL: unknown arm in '$a'" >&2; exit 1;; esac
+  case "$arm" in native_s5|alpha_p_s5) ;;
+    transport) HAS_TRANSPORT=1
+      [[ "$rule" =~ ^(full|online|current)$ ]] || { echo "FAIL: transport rule must be full|online|current: '$a'" >&2; exit 1; }
+      [[ "$groups" =~ ^[1-9][0-9]*$ ]] || { echo "FAIL: transport needs a line count: '$a'" >&2; exit 1; }
+      continue;;
+    *) echo "FAIL: unknown arm in '$a'" >&2; exit 1;; esac
   case "$rule" in
     full|spatial) [[ -z "$groups" ]] || { echo "FAIL: groups only with hybrid: '$a'" >&2; exit 1; };;
     hybrid) [[ "$groups" =~ ^[A-Za-z0-9_.+]+$ ]] || { echo "FAIL: hybrid needs groups: '$a'" >&2; exit 1; };;
@@ -61,6 +71,8 @@ if [[ -n "$INIT_FROM" ]]; then
 fi
 
 PROTOCOL="${PROTOCOL:?set PROTOCOL=published or PROTOCOL=controlled}"
+PROJECTION_SEED="${PROJECTION_SEED:-0}"
+[[ "$PROJECTION_SEED" =~ ^[0-9]+$ ]] || { echo "FAIL: PROJECTION_SEED must be a non-negative integer" >&2; exit 1; }
 SEED="${SEED:?set SEED (paper S5 seeds: 0..4)}"
 [[ "$SEED" =~ ^[0-9]+$ ]] || { echo "FAIL: SEED must be a non-negative integer" >&2; exit 1; }
 D_MODEL="${D_MODEL:-64}"; SSM_SIZE="${SSM_SIZE:-64}"; N_LAYERS="${N_LAYERS:-2}"
@@ -71,6 +83,7 @@ HAS_HYBRID=0; for a in "${ARMS[@]}"; do [[ "$a" == *:hybrid:* ]] && HAS_HYBRID=1
 case "$PROTOCOL" in
   published)  SCHEME=published; NORM=batch; OBJ_FULL=pooled_features; OBJ_SPATIAL=per_step
               [[ "$HAS_HYBRID" == 0 ]] || { echo "FAIL: hybrid arms need one matched objective (PROTOCOL=controlled)" >&2; exit 1; }
+              [[ "$HAS_TRANSPORT" == 0 ]] || { echo "FAIL: transport arms belong to PROTOCOL=controlled" >&2; exit 1; }
               [[ -z "${OBJECTIVE:-}" ]] || { echo "FAIL: PROTOCOL=published fixes the objectives" >&2; exit 1; };;
   controlled) SCHEME=speaker_disjoint; NORM=layer; OBJ_FULL="${OBJECTIVE:-per_step}"; OBJ_SPATIAL="$OBJ_FULL";;
   *) echo "FAIL: unknown PROTOCOL '$PROTOCOL'" >&2; exit 1;;
@@ -87,7 +100,8 @@ else
     echo "FAIL: RESUME_ROOT was started with another protocol, shape or seed" >&2; exit 1; }
 fi
 arm_name() { local arm rule groups; IFS=: read -r arm rule groups <<< "$1"
-  if [[ -n "$groups" ]]; then echo "$arm-$rule-${groups//+/_}"; else echo "$arm-$rule"; fi; }
+  if [[ "$arm" == transport ]]; then echo "transport-$rule-U$groups"
+  elif [[ -n "$groups" ]]; then echo "$arm-$rule-${groups//+/_}"; else echo "$arm-$rule"; fi; }
 echo "S5 online training: $TAG seed $SEED, allocation $ALLOCATION, GPUs ${UNIQUE[*]}"
 echo "  cache: $CACHE   output: $RUN_ROOT"
 [[ -z "$INIT_FROM" ]] || echo "  every arm starts from: $INIT_FROM"
@@ -101,8 +115,8 @@ if [[ "${DRY_RUN:-0}" == 1 ]]; then echo "DRY_RUN: gate check, then $N_ARMS trai
 
 mkdir -p "$RUN_ROOT"/{logs,status}
 if [[ -z "${RESUME_ROOT:-}" ]]; then
-  printf 'commit=%s\njob=%s\ntag=%s\nseed=%s\nprotocol=%s\ncache=%s\ngate_root=%s\narms=%s\ninit_from=%s\n' \
-    "$EXPECTED_COMMIT" "$ALLOCATION" "$TAG" "$SEED" "$PROTOCOL" "$CACHE" "$GATE_ROOT" "${ARMS[*]}" "$INIT_FROM" > "$RUN_ROOT/run_metadata.txt"
+  printf 'commit=%s\njob=%s\ntag=%s\nseed=%s\nprotocol=%s\ncache=%s\ngate_root=%s\narms=%s\ninit_from=%s\nprojection_seed=%s\n' \
+    "$EXPECTED_COMMIT" "$ALLOCATION" "$TAG" "$SEED" "$PROTOCOL" "$CACHE" "$GATE_ROOT" "${ARMS[*]}" "$INIT_FROM" "$PROJECTION_SEED" > "$RUN_ROOT/run_metadata.txt"
 else
   printf 'resumed_commit=%s\nresumed_job=%s\n' "$EXPECTED_COMMIT" "$ALLOCATION" >> "$RUN_ROOT/run_metadata.txt"
 fi
@@ -119,6 +133,7 @@ for ((i = 0; i < N_ARMS; i++)); do
   name="$(arm_name "${ARMS[$i]}")"; dir="$RUN_ROOT/$name/seed$SEED"; mkdir -p "$dir"
   extra=(); [[ -n "$MAX_EPOCHS_THIS_JOB" ]] && extra=(--max_epochs_this_job "$MAX_EPOCHS_THIS_JOB")
   [[ "$rule" == hybrid ]] && extra+=(--exact_groups "$groups")
+  [[ "$arm" == transport ]] && extra+=(--lines "$groups" --projection_seed "$PROJECTION_SEED")
   [[ -n "$INIT_FROM" ]] && extra+=(--init_from "$INIT_FROM")
   ( export CUDA_VISIBLE_DEVICES="${UNIQUE[$i]}" JAX_PLATFORMS=cuda
     if "$PY" -u -m experiments.gp.rawat_benchmark --mode train --arm "$arm" --learning "$rule" \

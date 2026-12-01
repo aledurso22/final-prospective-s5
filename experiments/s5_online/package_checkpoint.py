@@ -81,6 +81,9 @@ def package(run_dir, out, checkpoint="best", n_val=128, data_root=None, seed=0):
     objective = c.get("objective") or RB.PUBLISHED_OBJECTIVE.get(learning, "pooled_features")
     opts = dict(objective=objective, norm=c.get("norm", "batch"),
                 final_norm=c.get("final_norm", "default"))
+    transport = c["arm"] in RB.TRANSPORT_ARMS
+    if transport:
+        opts.update(lines=c["lines"], projection_seed=c.get("projection_seed", 0))
     data, manifest = SC.load_splits(c["data_cache"], ("train", "val"))
     steps = data["train"][0].shape[0] // c["batch"]
     args.learning, args.objective = learning, objective
@@ -95,13 +98,19 @@ def package(run_dir, out, checkpoint="best", n_val=128, data_root=None, seed=0):
     loss, (logits, _) = RB.loss_and_logits(state.params, bs, eval_model, x, y, None,
                                            False, 0.0, objective)
     rng = jax.random.PRNGKey(seed)
+    local = "current" if transport else "spatial"     # the layer-local / truncated rule
     m_full = RB.build_model(c["arm"], c["d_model"], c["ssm_size"], c["n_layers"], True,
                             learning="full", **opts)
     m_sp = RB.build_model(c["arm"], c["d_model"], c["ssm_size"], c["n_layers"], True,
-                          learning="spatial", **opts)
+                          learning=local, **opts)
     grad = lambda m: jax.grad(lambda p: RB.loss_and_logits(
         p, bs, m, x, y, rng, True, c.get("label_smoothing", 0.1), objective)[0])(state.params)
     g_full, g_sp = grad(m_full), grad(m_sp)
+    extra_grads = {}
+    if transport:
+        extra_grads["online"] = grad(RB.build_model(c["arm"], c["d_model"], c["ssm_size"],
+                                                    c["n_layers"], True, learning="online",
+                                                    **opts))
 
     os.makedirs(out)
     shutil.copy2(os.path.join(run_dir, f"{checkpoint}.msgpack"), os.path.join(out, "weights.msgpack"))
@@ -118,13 +127,15 @@ def package(run_dir, out, checkpoint="best", n_val=128, data_root=None, seed=0):
     shapes = {jax.tree_util.keystr(k): list(v.shape)
               for k, v in jax.tree_util.tree_flatten_with_path(state.params)[0]}
     arch = dict(builder="experiments.gp.rawat_benchmark.build_model", arm=c["arm"],
-                arm_definition=ARMS[c["arm"]], d_model=c["d_model"], ssm_size=c["ssm_size"],
+                arm_definition=RB.TRANSPORT_ARMS.get(c["arm"]) or ARMS[c["arm"]], d_model=c["d_model"], ssm_size=c["ssm_size"],
                 n_layers=c["n_layers"], hippo_blocks=RB.HIPPO_BLOCKS, conj_sym=True,
                 discretization="zoh", dt_range=[0.001, 0.1], prospective_horizon=5.0,
                 activation="half_glu1 (flax tanh-approximate GELU)", prenorm=True,
                 readout="norm -> Dense(64) -> [mean over time] -> Dense(256) -> GELU -> "
                         "dropout 0.1 -> Dense(10)",
                 learning=learning, exact_groups=c.get("exact_groups", "none"), **opts,
+                note=("transport arm: d_model/ssm_size/n_layers/hippo fields are unused; "
+                      "the block is `lines` transport lines (s5/transport)") if transport else None,
                 n_params=int(sum(v.size for v in jax.tree_util.tree_leaves(state.params))),
                 param_shapes=shapes, batch_stats_present=bs is not None,
                 optimizer=dict(type="clip_by_global_norm -> adamw", lr=c["lr"],
@@ -146,13 +157,16 @@ def package(run_dir, out, checkpoint="best", n_val=128, data_root=None, seed=0):
     onp.savez_compressed(os.path.join(out, "val_batch.npz"), x=onp.asarray(x), y=onp.asarray(y),
                          cache_indices=idx, reference_eval_logits=onp.asarray(logits))
     with open(os.path.join(out, "reference_grads.msgpack"), "wb") as fh:
-        fh.write(serialization.to_bytes({"full": g_full, "spatial": g_sp}))
+        fh.write(serialization.to_bytes({"full": g_full, local: g_sp, **extra_grads}))
     pred = onp.asarray(jnp.argmax(logits, -1))
     ref = dict(n=int(idx.size), split="val", eval_loss=float(loss),
                eval_accuracy=float((pred == onp.asarray(y)).mean()),
                dropout_key_seed=seed, training_mode_objective=objective,
                grad_norm_full=_group_norms(g_full), grad_norm_spatial=_group_norms(g_sp),
                cosine_spatial_vs_full=_group_cosines(g_sp, g_full),
+               local_rule=local,
+               **{f"cosine_{k}_vs_full": _group_cosines(v, g_full)
+                  for k, v in extra_grads.items()},
                checkpoint=checkpoint, checkpoint_epoch=meta.get("epoch"))
     json.dump(ref, open(os.path.join(out, "reference.json"), "w"), indent=2)
 

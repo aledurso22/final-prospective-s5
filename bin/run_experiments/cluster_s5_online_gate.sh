@@ -10,9 +10,16 @@
 #               gradcheck-x64 / -x32      RTRL & forward mode vs BPTT; spatial-online
 #                                         vs the stop-gradient surrogate
 #               integration-<cache>-<arm>-<rule>   two real updates per arm, finite
+#               pytest-transport-x64 / -x32   transport exactness + runner tests ON GPU
+#               transport-validate-x64 / -x32  measured online-vs-BPTT errors incl. a
+#                                         real speaker-disjoint batch (the C++ oracle
+#                                         parity is a laptop check: docs/evidence/transport)
+#               integration-speaker_disjoint-transport-<rule>-U<n>
 #   measure   (recorded; failures mark the job INCOMPLETE but do not open the gate)
 #               online-scaling, scaling-published, scaling-matched,
 #               gradients-<cache>   spatial vs full gradient accuracy per group
+#               transport-resources  compiled memory, step time, length scaling
+#                                    (transport rules, streaming rule, S5 arms)
 # Status per step in $RUN_ROOT/status: PASS or "FAIL exit=N".
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,16 +44,19 @@ RUN_ROOT="$PROSPECTIVE_RUNS/s5-online/gate-job-$ALLOCATION"
 [[ ! -e "$RUN_ROOT" ]] || { echo "FAIL: run root exists: $RUN_ROOT" >&2; exit 1; }
 # paper Table 2 shapes (residual S5, width 64, MFCC): depth 2 = 50.1k, depth 6 = 100.7k
 SHAPES="${SHAPES:-64:64:2 64:64:6}"
+# transport bank sizes: 20 lines ~ parameter-matched to 64/64/2 S5, 12 lines ~ to 64/64/1
+TRANSPORT_LINES="${TRANSPORT_LINES:-12 20}"
 echo "S5 online gate: allocation $ALLOCATION, GPU ${TOKENS[0]}, commit $EXPECTED_COMMIT"
 echo "  data root: $DATA_ROOT   caches: $CACHE_ROOT   output: $RUN_ROOT"
 if [[ "$DRY_RUN" == 1 ]]; then
   echo "DRY_RUN data: prepare_caches published,speaker_disjoint"
   echo "DRY_RUN gate: pytest-x64 pytest-x32 gradcheck-x64 gradcheck-x32 integration x {published,speaker_disjoint} x {native_s5,alpha_p_s5} x {full,spatial}"
-  echo "DRY_RUN measure: online-scaling scaling-published scaling-matched gradients (shapes: $SHAPES)"
+  echo "DRY_RUN gate (transport): pytest-transport-x64 pytest-transport-x32 transport-validate-x64 transport-validate-x32 integration speaker_disjoint x transport x {full,online,current} x U{$TRANSPORT_LINES}"
+  echo "DRY_RUN measure: online-scaling scaling-published scaling-matched gradients (shapes: $SHAPES) transport-resources"
   exit 0
 fi
 mkdir -p "$RUN_ROOT"/{logs,status,probe}
-printf 'commit=%s\njob=%s\ngpu_token=%s\ndata_root=%s\ncache_root=%s\npurpose=four-arm S5 online gate; no training\n' \
+printf 'commit=%s\njob=%s\ngpu_token=%s\ndata_root=%s\ncache_root=%s\npurpose=four-arm S5 + transport online gate; no training\n' \
   "$EXPECTED_COMMIT" "$ALLOCATION" "${TOKENS[0]}" "$DATA_ROOT" "$CACHE_ROOT" > "$RUN_ROOT/run_metadata.txt"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv > "$RUN_ROOT/gpu.csv" 2>&1 || true
 "$PY" -c 'import jax,jaxlib,flax,optax,numpy;print(jax.__version__,jaxlib.__version__,flax.__version__,optax.__version__,numpy.__version__)' \
@@ -91,9 +101,28 @@ for scheme in published speaker_disjoint; do
   done
 done
 
+# ---- transport arm (same gate; one causal protocol: speaker-disjoint, LayerNorm)
+DISJOINT="$CACHE_ROOT/sc10_mfcc_speaker_disjoint"
+step pytest-transport-x64 gpu env JAX_ENABLE_X64=1 SC_CACHE="$DISJOINT" "$PY" -m pytest -q -p no:cacheprovider \
+  tests/test_transport_core.py
+step pytest-transport-x32 gpu env JAX_ENABLE_X64=0 SC_CACHE="$DISJOINT" "$PY" -m pytest -q -p no:cacheprovider \
+  tests/test_transport_core.py tests/test_transport_training.py
+step transport-validate-x64 gpu env JAX_ENABLE_X64=1 "$PY" -u -m experiments.transport.probe validate \
+  --require_gpu --cache "$DISJOINT" --out "$RUN_ROOT/probe/transport_validate_x64.json"
+step transport-validate-x32 gpu env JAX_ENABLE_X64=0 "$PY" -u -m experiments.transport.probe validate \
+  --require_gpu --cache "$DISJOINT" --out "$RUN_ROOT/probe/transport_validate_x32.json"
+for U in $TRANSPORT_LINES; do
+  for rule in full online current; do
+    step "integration-speaker_disjoint-transport-$rule-U$U" gpu env JAX_ENABLE_X64=0 "$PY" -u -m experiments.gp.rawat_benchmark \
+      --mode integration --arm transport --lines "$U" --learning "$rule" --objective per_step \
+      --data_cache "$DISJOINT" --expect_split_scheme speaker_disjoint --norm layer --final_norm layer \
+      --outdir "$RUN_ROOT/integration"
+  done
+done
+
 GATE=PASS
 for s in "$RUN_ROOT"/status/*; do
-  case "$(basename "$s")" in data|fetch-data|pytest-*|gradcheck-*|integration-*)
+  case "$(basename "$s")" in data|fetch-data|pytest-*|gradcheck-*|integration-*|transport-validate-*)
     [[ "$(cat "$s")" == PASS ]] || GATE=FAIL;; esac
 done
 echo "$GATE" > "$RUN_ROOT/GATE"
@@ -120,6 +149,9 @@ for shape in $SHAPES; do
     done
   done
 done
+
+step transport-resources gpu env JAX_ENABLE_X64=0 "$PY" -u -m experiments.transport.probe resources \
+  --require_gpu --out "$RUN_ROOT/probe/transport_resources.json"
 
 echo "==== gate summary ($RUN_ROOT)"
 INCOMPLETE=0

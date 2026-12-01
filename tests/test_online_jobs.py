@@ -139,3 +139,31 @@ def test_train_script_arm_lists_and_hybrid_guards(tmp_path):
         assert run(ARMS=bad, CUDA_VISIBLE_DEVICES="0").returncode != 0, bad
     assert run(ARMS="native_s5:hybrid:poles", CUDA_VISIBLE_DEVICES="0",
                PROTOCOL="published").returncode != 0
+
+
+def test_train_script_transport_arms(tmp_path):
+    path = ROOT / "bin/run_experiments/cluster_s5_online_train.sh"
+    sha = _clean_sha()
+    env = {**os.environ, "EXPECTED_COMMIT": sha, "DRY_RUN": "1", "SLURM_JOB_ID": "4242",
+           "PROSPECTIVE_VENV": sys.prefix, "PROSPECTIVE_RUNS": str(tmp_path),
+           "GATE_ROOT": str(tmp_path / "gate"), "SEED": "0", "PROTOCOL": "controlled"}
+    run = lambda **kw: subprocess.run(["bash", str(path)], cwd=ROOT, env={**env, **kw},
+                                      capture_output=True, text=True)
+    ok = run(ARMS="transport:online:20 transport:full:20 native_s5:full", CUDA_VISIBLE_DEVICES="0,1,2")
+    assert ok.returncode == 0 and "3 train workers" in ok.stdout
+    assert "transport online" in ok.stdout and "objective=per_step" in ok.stdout
+    for bad in ("transport:spatial:20", "transport:hybrid:20", "transport:online",
+                "transport:online:0", "native_s5:online", "native_s5:current"):
+        assert run(ARMS=bad, CUDA_VISIBLE_DEVICES="0").returncode != 0, bad
+    assert run(ARMS="transport:online:20", CUDA_VISIBLE_DEVICES="0",
+               PROTOCOL="published").returncode != 0
+
+
+def test_gate_dry_run_lists_transport_steps(tmp_path):
+    path = ROOT / "bin/run_experiments/cluster_s5_online_gate.sh"
+    env = {**os.environ, "EXPECTED_COMMIT": _clean_sha(), "DRY_RUN": "1", "SLURM_JOB_ID": "4242",
+           "CUDA_VISIBLE_DEVICES": "0", "PROSPECTIVE_VENV": sys.prefix,
+           "PROSPECTIVE_RUNS": str(tmp_path)}
+    done = subprocess.run(["bash", str(path)], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert done.returncode == 0 and "transport-validate-x64" in done.stdout
+    assert "transport-resources" in done.stdout

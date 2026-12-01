@@ -1,0 +1,241 @@
+{
+  "precision": "float64",
+  "backend": "cpu",
+  "jax": "0.11.1",
+  "tolerance": 1e-11,
+  "oracle": {
+    "features": [
+      {
+        "lines": 1,
+        "T": 45,
+        "frozen": false,
+        "feature_max_abs_err": 5.551115123125783e-16,
+        "response_max_abs_err": 6.661338147750939e-16,
+        "feature_max": 0.7984204295797758,
+        "response_max": 1.246691042661185
+      },
+      {
+        "lines": 1,
+        "T": 45,
+        "frozen": true,
+        "feature_max_abs_err": 1.8318679906315083e-15,
+        "response_max_abs_err": 4.440892098500626e-15,
+        "feature_max": 1.1574318864321278,
+        "response_max": 2.6800553906223565
+      },
+      {
+        "lines": 4,
+        "T": 161,
+        "frozen": false,
+        "feature_max_abs_err": 7.771561172376096e-16,
+        "response_max_abs_err": 2.220446049250313e-15,
+        "feature_max": 0.8878365543635871,
+        "response_max": 2.3738714473943636
+      },
+      {
+        "lines": 8,
+        "T": 161,
+        "frozen": false,
+        "feature_max_abs_err": 7.077671781985373e-16,
+        "response_max_abs_err": 1.942890293094024e-15,
+        "feature_max": 0.8625605203164991,
+        "response_max": 2.1118848644848787
+      },
+      {
+        "lines": 16,
+        "T": 161,
+        "frozen": false,
+        "feature_max_abs_err": 8.881784197001252e-16,
+        "response_max_abs_err": 1.908195823574488e-15,
+        "feature_max": 0.9263544205508143,
+        "response_max": 2.5405119162763516
+      },
+      {
+        "lines": 8,
+        "T": 400,
+        "frozen": false,
+        "feature_max_abs_err": 9.43689570931383e-16,
+        "response_max_abs_err": 3.1086244689504383e-15,
+        "feature_max": 0.9221734600176441,
+        "response_max": 3.032778941493348
+      }
+    ],
+    "gradients": [
+      {
+        "lines": 1,
+        "hidden": 6,
+        "T": 45,
+        "frozen": false,
+        "params": 158,
+        "scored_reads": 20,
+        "online_vs_rule1": 3.3306690738754696e-16,
+        "full_vs_rule3_bptt": 4.440892098500626e-16,
+        "full_vs_scalar_ad": 4.440892098500626e-16,
+        "current_vs_rule2": 3.3306690738754696e-16,
+        "online_vs_full": 1.5265566588595902e-16,
+        "grad_max": 0.9089288598019217,
+        "current_steering_rel_err": 0.7204220544871461
+      },
+      {
+        "lines": 2,
+        "hidden": 6,
+        "T": 45,
+        "frozen": true,
+        "params": 303,
+        "scored_reads": 20,
+        "online_vs_rule1": 1.6653345369377348e-16,
+        "full_vs_rule3_bptt": 3.7470027081099033e-16,
+        "full_vs_scalar_ad": 2.3592239273284576e-16,
+        "current_vs_rule2": 1.6653345369377348e-16,
+        "online_vs_full": 5.134781488891349e-16,
+        "grad_max": 0.3990727421085698,
+        "current_steering_rel_err": 0.864697687242106
+      },
+      {
+        "lines": 4,
+        "hidden": 6,
+        "T": 45,
+        "frozen": false,
+        "params": 593,
+        "scored_reads": 20,
+        "online_vs_rule1": 6.661338147750939e-16,
+        "full_vs_rule3_bptt": 2.0539125955565396e-15,
+        "full_vs_scalar_ad": 6.189493362285248e-15,
+        "current_vs_rule2": 6.661338147750939e-16,
+        "online_vs_full": 3.2057689836051395e-15,
+        "grad_max": 0.5922004385465672,
+        "current_steering_rel_err": 0.8375286719390302
+      },
+      {
+        "lines": 4,
+        "hidden": 8,
+        "T": 161,
+        "frozen": false,
+        "params": 789,
+        "scored_reads": 20,
+        "online_vs_rule1": 6.661338147750939e-16,
+        "full_vs_rule3_bptt": 1.7763568394002505e-15,
+        "full_vs_scalar_ad": 2.275957200481571e-15,
+        "current_vs_rule2": 6.661338147750939e-16,
+        "online_vs_full": 1.7486012637846216e-15,
+        "grad_max": 0.5458473537223745,
+        "current_steering_rel_err": 0.8950082398868003
+      }
+    ]
+  },
+  "classifier": [
+    {
+      "lines": 1,
+      "objective": "pooled_features",
+      "online_vs_full_all": 1.3111871640275706e-16,
+      "online_vs_full_steering": 1.674350480324789e-15,
+      "current_vs_full_steering": 1.0595141394585195
+    },
+    {
+      "lines": 1,
+      "objective": "per_step",
+      "online_vs_full_all": 1.0133624868895385e-16,
+      "online_vs_full_steering": 1.0075278681722215e-14,
+      "current_vs_full_steering": 1.4931705309073373
+    },
+    {
+      "lines": 1,
+      "objective": "pooled_logits",
+      "online_vs_full_all": 5.1862971268103025e-18,
+      "online_vs_full_steering": 4.634864293725758e-16,
+      "current_vs_full_steering": 1.4311091556730478
+    },
+    {
+      "lines": 4,
+      "objective": "pooled_features",
+      "online_vs_full_all": 1.0339476284424557e-16,
+      "online_vs_full_steering": 2.3646103181886416e-15,
+      "current_vs_full_steering": 1.0155181126439141
+    },
+    {
+      "lines": 4,
+      "objective": "per_step",
+      "online_vs_full_all": 1.0426230783817886e-16,
+      "online_vs_full_steering": 5.762912620272888e-15,
+      "current_vs_full_steering": 1.144919139169591
+    },
+    {
+      "lines": 4,
+      "objective": "pooled_logits",
+      "online_vs_full_all": 1.1166880852637843e-16,
+      "online_vs_full_steering": 6.64039321307948e-15,
+      "current_vs_full_steering": 1.1717902990966913
+    },
+    {
+      "lines": 16,
+      "objective": "pooled_features",
+      "online_vs_full_all": 3.249540001931982e-16,
+      "online_vs_full_steering": 9.60187419025327e-15,
+      "current_vs_full_steering": 0.9026970744636938
+    },
+    {
+      "lines": 16,
+      "objective": "per_step",
+      "online_vs_full_all": 1.9948336217835678e-16,
+      "online_vs_full_steering": 1.0350908847198979e-14,
+      "current_vs_full_steering": 0.8845940517668515
+    },
+    {
+      "lines": 16,
+      "objective": "pooled_logits",
+      "online_vs_full_all": 1.4354487918128196e-16,
+      "online_vs_full_steering": 7.067498894915864e-15,
+      "current_vs_full_steering": 0.8901433857828934
+    },
+    {
+      "lines": 32,
+      "objective": "pooled_features",
+      "online_vs_full_all": 3.122780527899924e-16,
+      "online_vs_full_steering": 1.0963764268803654e-14,
+      "current_vs_full_steering": 0.9120473801646222
+    },
+    {
+      "lines": 32,
+      "objective": "per_step",
+      "online_vs_full_all": 2.1351684568593486e-16,
+      "online_vs_full_steering": 1.0283318555473657e-14,
+      "current_vs_full_steering": 0.9144993286734331
+    },
+    {
+      "lines": 32,
+      "objective": "pooled_logits",
+      "online_vs_full_all": 1.5042224592371089e-16,
+      "online_vs_full_steering": 7.504658658573866e-15,
+      "current_vs_full_steering": 0.9109567392449659
+    }
+  ],
+  "streaming": [
+    {
+      "lines": 2,
+      "loss_rel_err": 1.7449762869779803e-16,
+      "grad_rel_err": 8.098069332065833e-16
+    },
+    {
+      "lines": 16,
+      "loss_rel_err": 3.468550845838617e-16,
+      "grad_rel_err": 8.837444511652545e-16
+    }
+  ],
+  "real_batch": {
+    "cache": "/Users/alessandrodurso/Documents/rqf-data/s5-online-caches/sc10_mfcc_speaker_disjoint",
+    "batch": 32,
+    "lines": 20,
+    "T": 161,
+    "courant_min": 0.31578947390405465,
+    "courant_max": 0.999999999832208,
+    "feature_max_abs": 1.0181905724059352,
+    "response_max_abs": 6.728462534832763,
+    "finite": true,
+    "online_vs_full_all": 5.757269032572163e-17,
+    "online_vs_full_steering": 5.407228399155733e-15,
+    "current_vs_full_steering": 0.9340630439174917,
+    "steering_grad_norm": 0.06376575732497018
+  },
+  "passed": true,
+  "failures": []
+}
