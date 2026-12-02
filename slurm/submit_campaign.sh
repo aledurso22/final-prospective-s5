@@ -3,6 +3,8 @@
 # this checkout is readable, e.g. a shell on pgi15-gpu9):
 #   bash slurm/submit_campaign.sh <full sha>
 # setup -> gate -> profile -> g0-priority   (seed 0; the first campaign)
+# START_AT=gate skips setup (venv and caches already PASSed on this node; no
+# reinstall, no cache rebuild):  START_AT=gate bash slurm/submit_campaign.sh <sha>
 # The retained groups g1-g4 are NOT submitted; add them later with
 #   sbatch slurm/train.sbatch <sha> <group>
 # - every later job needs the gate to PASS (afterok); if it fails, Slurm
@@ -22,8 +24,14 @@ mkdir -p "$STUDY_RUNS/slurm/scripts"            # the #SBATCH --output directory
 cp "$HERE"/*.sbatch "$STUDY_RUNS/slurm/scripts/"
 echo "$SHA" > "$STUDY_RUNS/slurm/scripts/COMMIT"
 sb() { sbatch --parsable --kill-on-invalid-dep=yes "$@"; }
-S=$(sb "$HERE/setup.sbatch" "$SHA");                                    echo "setup    $S"
-G=$(sb --dependency=afterok:$S "$HERE/gate.sbatch" "$SHA");             echo "gate     $G"
+case "${START_AT:-setup}" in
+  setup) S=$(sb "$HERE/setup.sbatch" "$SHA");                           echo "setup    $S"
+         G=$(sb --dependency=afterok:$S "$HERE/gate.sbatch" "$SHA") ;;
+  gate)  echo "setup    skipped (START_AT=gate)"
+         G=$(sb "$HERE/gate.sbatch" "$SHA") ;;
+  *) echo "FAIL: START_AT must be setup or gate" >&2; exit 2 ;;
+esac
+echo "gate     $G"
 P=$(sb --dependency=afterok:$G "$HERE/profile.sbatch" "$SHA");          echo "profile  $P"
 PREV="afterany:$P"
 for grp in ${CAMPAIGN_GROUPS:-g0-priority}; do

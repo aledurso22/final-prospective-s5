@@ -159,7 +159,14 @@ def test_s5_structured_rtrl_equals_reverse_mode(d, P, real):
 
 
 def test_streaming_engine_keeps_no_time_indexed_buffer():
-    """Compiled temporary memory of the engine is essentially flat in T, unlike BPTT."""
+    """Compiled temporary memory per FRAME (the slope over T = 161, 322, 644), so
+    fixed, backend-dependent compiler allocations cancel. The stream may grow by
+    copies of the input sequence (at most 2.5 input frames per frame); reverse
+    mode must keep at least the complex state of every frame (B x P x 2 reals),
+    and does. A ratio test (first version) is backend-dependent: on the RTX 4090
+    a fixed allocation made BPTT grow only 2.3x for 4x T (gate 2026-12-02)."""
+    B, P = 4, 16
+
     def temp(T, which):
         x, y = _data(B=4, T=T)
         if which == "tss":
@@ -170,9 +177,15 @@ def test_streaming_engine_keeps_no_time_indexed_buffer():
             f = jax.grad(lambda q: _ad_loss(m, q, x, y))
         ma = jax.jit(f).lower(p).compile().memory_analysis()
         return None if ma is None else ma.temp_size_in_bytes
-    s1, s4 = temp(161, "tss"), temp(644, "tss")
-    b1, b4 = temp(161, "bptt"), temp(644, "bptt")
-    if None in (s1, s4, b1, b4):
+    Ts = (161, 322, 644)
+    s = [temp(T, "tss") for T in Ts]
+    b = [temp(T, "bptt") for T in Ts]
+    if None in s + b:
         pytest.skip("backend has no memory analysis")
-    assert s4 < 1.5 * s1 + (1 << 16)      # input-sized growth at most
-    assert b4 > 3 * b1                    # the reverse-mode tape grows with T
+    item = jnp.dtype(DT).itemsize
+    slope = lambda m: (m[2] - m[0]) / (Ts[2] - Ts[0])            # bytes per frame
+    input_frame = B * 20 * item
+    state_frame = B * P * 2 * item
+    assert slope(s) <= 2.5 * input_frame, (s, slope(s), input_frame)
+    assert slope(b) >= state_frame, (b, slope(b), state_frame)
+    assert slope(b) >= 10 * slope(s) + state_frame, (s, b)

@@ -14,6 +14,9 @@ PY="$STUDY_VENV/bin/python"
 DISJOINT="$CACHE_ROOT/sc10_mfcc_speaker_disjoint"
 export PYTHONPATH="$STUDY_REPO" XLA_PYTHON_CLIENT_PREALLOCATE=false
 export XLA_FLAGS="--xla_gpu_deterministic_ops=true" WANDB_MODE=offline
+# every check runs at the matmul precision TRAINING uses (runner default
+# --matmul_precision highest); XLA's GPU default would allow TF32 for float32
+export JAX_DEFAULT_MATMUL_PRECISION="${JAX_DEFAULT_MATMUL_PRECISION:-highest}"
 unset JAX_PLATFORM_NAME
 mkdir -p "$STUDY_TMP" "$STUDY_RUNS"
 export TMPDIR="$STUDY_TMP" JAX_COMPILATION_CACHE_DIR="$STUDY_TMP/jax-cache"

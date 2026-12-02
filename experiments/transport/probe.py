@@ -243,11 +243,38 @@ PRIORITY = {
 }
 
 
+def priority_case(name, x, y):
+    """One priority arm at production size, as `--grad_impl streaming` trains it:
+    the models, initial parameters, per-sequence dropout masks and the
+    first-step optimizer state (shared with gate_diagnostic.py)."""
+    from argparse import Namespace
+
+    from s5 import streaming_training as ST
+    B = x.shape[0]
+    arm, o, (d, P, L) = PRIORITY[name]
+    o = dict(o)
+    if arm == "transport":
+        Pd = TM.make_projection("disc", 0, o["lines"], 20, jnp.float32)
+        o["disc_scale"] = [float(v) for v in TL.disc_scale(np.asarray(x, np.float32),
+                                                           np.asarray(Pd))]
+    kw = dict(objective="per_step", norm="layer", final_norm="layer", **o)
+    single = RB.build_model(arm, d, P, L, True, batched=False, **kw)
+    batched = RB.build_model(arm, d, P, L, True, batched=True, **kw)
+    p = single.init({"params": jax.random.PRNGKey(0), "dropout": jax.random.PRNGKey(1)},
+                    x[0], jnp.ones(x.shape[1]), None)["params"]
+    p = jax.tree_util.tree_map(lambda v: v.astype(DT) if v.dtype == jnp.float32 else v, p)
+    masks = ST.dropout_masks(jax.random.PRNGKey(5), B, 256, 0.1, DT)
+    args = Namespace(arm=arm, learning=o["learning"], lr=1e-3, lr_final=1e-6, epochs=300,
+                     weight_decay=1e-4, ssm_weight_decay=None, grad_clip=1.0)
+    tx, sched, _ = RB.make_optimizer(args, 961)
+    st = RB.canonical_state(RB.TrainState.create(apply_fn=batched.apply, params=p, tx=tx))
+    return dict(arm=arm, single=single, batched=batched, params=p, masks=masks, state=st,
+                lr0=float(sched(0)), clip=args.grad_clip)
+
+
 def training_section(cache, B=8, T=161):
     """Streaming training gradients (what `--grad_impl streaming` executes) vs
     the existing reverse-mode implementations, production sizes, real batch."""
-    from argparse import Namespace
-
     from flax import linen as nn
 
     from s5 import streaming_training as ST
@@ -257,29 +284,15 @@ def training_section(cache, B=8, T=161):
         x = jax.random.normal(jax.random.PRNGKey(3), (B, T, 20), DT)
         y = jnp.arange(B) % 10
     rows = []
-    for name, (arm, o, (d, P, L)) in PRIORITY.items():
-        o = dict(o)
-        if arm == "transport":
-            Pd = TM.make_projection("disc", 0, o["lines"], 20, jnp.float32)
-            o["disc_scale"] = [float(v) for v in TL.disc_scale(np.asarray(x, np.float32),
-                                                               np.asarray(Pd))]
-        kw = dict(objective="per_step", norm="layer", final_norm="layer", **o)
-        single = RB.build_model(arm, d, P, L, True, batched=False, **kw)
-        batched = RB.build_model(arm, d, P, L, True, batched=True, **kw)
-        p = single.init({"params": jax.random.PRNGKey(0), "dropout": jax.random.PRNGKey(1)},
-                        x[0], jnp.ones(x.shape[1]), None)["params"]
-        p = jax.tree_util.tree_map(lambda v: v.astype(DT) if v.dtype == jnp.float32 else v, p)
-        masks = ST.dropout_masks(jax.random.PRNGKey(5), B, 256, 0.1, DT)
+    for name in PRIORITY:
+        c = priority_case(name, x, y)
+        arm, single, p, masks, st = c["arm"], c["single"], c["params"], c["masks"], c["state"]
         l1, g1, lg1 = jax.jit(lambda p_: ST.grad_fn(arm, single)(p_, x, y, masks, 0.1))(p)
         l2, g2, lg2 = jax.jit(lambda p_: ST.reference_grads(single, p_, x, y, masks, 0.1))(p)
-        args = Namespace(arm=arm, learning=o["learning"], lr=1e-3, lr_final=1e-6, epochs=300,
-                         weight_decay=1e-4, ssm_weight_decay=None, grad_clip=1.0)
-        tx, _, _ = RB.make_optimizer(args, 961)
-        st = RB.canonical_state(RB.TrainState.create(apply_fn=batched.apply, params=p, tx=tx))
         m = masks[0]
         with nn.intercept_methods(ST._mask_interceptor(m)):
             ref, l_ref, _, gn_ref = RB.train_step.__wrapped__(
-                st, x, y, jax.random.PRNGKey(0), batched, 0.1, "per_step")
+                st, x, y, jax.random.PRNGKey(0), c["batched"], 0.1, "per_step")
         ls, gs, _ = ST.grad_fn(arm, single)(st.params, x, y, jnp.broadcast_to(m, (B, 256)), 0.1)
         new = RB.apply_update(st, gs)
         d_ref = jax.tree_util.tree_map(lambda a, b: a - b, ref.params, st.params)
@@ -295,7 +308,9 @@ def training_section(cache, B=8, T=161):
 
 def validate(args):
     out = dict(precision="float64" if X64 else "float32", backend=jax.default_backend(),
-               jax=jax.__version__, tolerance=TOL)
+               jax=jax.__version__, tolerance=TOL,
+               matmul_precision=jax.config.jax_default_matmul_precision,
+               device=str(jax.devices()[0].device_kind))
     out["oracle"] = oracle_section()
     out["classifier"], out["streaming"] = classifier_section()
     out["structured"] = structured_section(args.cache)
@@ -568,7 +583,11 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--cache", default=None)
     ap.add_argument("--require_gpu", action="store_true")
+    ap.add_argument("--matmul_precision", default="highest",
+                    help="the precision training uses (runner default); XLA's GPU "
+                         "default 'default' allows TF32 for float32 matmuls")
     a = ap.parse_args(argv)
+    jax.config.update("jax_default_matmul_precision", a.matmul_precision)
     if os.path.exists(a.out):
         raise SystemExit(f"REFUSING to overwrite {a.out}")
     if a.require_gpu and jax.default_backend() != "gpu":

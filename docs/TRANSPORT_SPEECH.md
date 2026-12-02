@@ -179,6 +179,17 @@ allocates (`CUDA_VISIBLE_DEVICES`), one per arm.
 | profiling (needs PASS gate) | `sbatch slurm/profile.sbatch <sha>` | 4 GPUs held, 4 h |
 | one group (needs PASS gate) | `sbatch slurm/train.sbatch <sha> <group> [seed]` | 4 GPUs, 24 h |
 | whole chain | `bash slurm/submit_campaign.sh <sha>` | setup → gate → profile → g0-priority (g1–g4 retained, not submitted) |
+| chain without setup | `START_AT=gate bash slurm/submit_campaign.sh <sha>` | gate → profile → g0-priority (no reinstall, no cache rebuild) |
+| diagnosis of a failed gate | `sbatch slurm/diagnose_gate.sbatch <sha> <failed gate root>` | 1 GPU, 2 h; not a gate |
+
+**Matmul precision.** Every check runs at `JAX_DEFAULT_MATMUL_PRECISION=highest`,
+the precision training uses (runner `--matmul_precision`, default `highest`).
+This is set in `study_common.sh`, `tests/conftest.py` and `probe --matmul_precision`.
+XLA's GPU default allows TF32 for float32 matmuls (about 10 mantissa bits) on the
+RTX 4090. The first gate (2fdbb77) ran its pytest suites and the transport probe
+at that default and failed in float32; `diagnose_gate.sbatch` reruns those
+failures at both precisions. An explicit `JAX_DEFAULT_MATMUL_PRECISION` is
+respected, so TF32 can still be reproduced on purpose.
 
 Resubmitting a training job for a group whose directory exists resumes it: every
 unfinished arm continues from its `last` checkpoint, and arms that already
@@ -217,7 +228,21 @@ Parameters are fixed within each batch of 32 sequences, and the update is applie
 | Gradients, every parameter (small models, T = 1 and 30, exact-zero first frame) | ≤ 1e-14 | ≤ 3e-3 tolerance |
 | Gradients, production size (U20, P177, αP 64/64/2; B = 8, T = 161; random input on CPU, real MFCC in the gate) | ≤ 7e-16 | ≤ 3.3e-7 |
 | One complete optimizer update vs the existing `train_step` (clipping active and inactive, AdamW groups, TSS pole clipping) | ≤ 4e-14 (norm-relative) | ≤ 5.3e-5 |
-| Compiled temp memory, T 40 → 320 | streaming grows ≤ 2.5 input-sizes (copies of the input sequence); reverse grows ≥ 10 | |
+| Compiled temp memory, slope over T (fixed compiler allocations cancel) | streaming ≤ 2.5 input frames per frame; reverse ≥ 10 input frames (≥ the complex state of every frame) | |
+
+**Memory slope at production size** (`gate_diagnostic.py memory`, CPU, B = 8, slope over T = 161, 322, 644). Transport precomputes its fixed input map before the scan: X, Y = project(x, P) and their payloads, 4U values per frame. P is a constant, so these depend on the input only and are not a credit tape. Counting them as input, the streaming slope is:
+
+| Arm | Streaming slope (input frames incl. fixed map) | Reverse slope (raw input frames) |
+|---|---|---|
+| transport U20 | 1.46 (7.3 raw input frames) | 243 |
+| TSS P177 | 1.34 | 250 |
+| αP spatial | 1.00 | 177 |
+
+**Optimizer amplification (float32).** The first AdamW step is −lr·g/(|g|+ε) per entry, a nearly sign-like map. Entries with |g| near ε turn a small gradient difference into a much larger relative update difference. On CPU at `highest`:
+- grad_rel 1.7–2.8e-7 gives update_rel 2.8–7.5e-5, an amplification of about 160–410×;
+- the comparison floor, two reverse-mode implementations of the same update (`pipeline_rel`), is already 1.8e-5–1.2e-4;
+- no entry's sign is unstable;
+- every entry satisfies |Δu_i| ≤ 2·lr·|Δg_i|/(max|g_i|+ε) + 4 ulp(|p_i|+lr), with a maximum ratio of 0.48.
 
 **CPU cost of the executed training step** (`docs/evidence/transport/cpu/executed_steps_cpu.json`; laptop CPU, batch 32, T = 161; not GPU numbers):
 
