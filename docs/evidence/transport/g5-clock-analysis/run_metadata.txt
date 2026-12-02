@@ -1,0 +1,12 @@
+commit=2b3dc295417c998a282a85dd037b372d071d6ed4
+host=pgi15-gpu13
+slurm_job=80059
+date_utc=2026-12-02T16:29:12Z
+purpose=training group g5-clock
+cache_root=/Local/durso/s5-caches
+arms=transport:online:20:beta=1/2 transport:online:20:beta=1/4 transport:online:20:beta=1/8 transport:online:20:beta=1,1/2,1/4,1/8
+gpus=0 1 2 3
+seed=0
+gate_root=/Users/durso/s5-runs/transport-study/gate-20261202-154650-80056
+epochs=300
+patience=20

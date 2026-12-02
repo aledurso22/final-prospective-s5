@@ -289,7 +289,7 @@ Parameters are fixed within each batch of 32 sequences, and the update is applie
 - *The readout ignores each line's orientation* 8θ + χ.
 - *Per-frame accuracy* peaks at 0.65 and is 0.24 at the final frame. TSS and αP reach ≥ 0.90.
 
-## 9. Fixed clock multipliers: group `g5-clock` (prepared, not run)
+## 9. Fixed clock multipliers: group `g5-clock` (completed, seed 0; results at the end of this section)
 
 **Question.** Do longer and heterogeneous memory timescales let the same learner close the gap? The definition (`s5/transport/line.py`, runner `--clock_scale`, arm grammar `transport:online:20:beta=<b>[,<b>...]`) is:
 
@@ -350,3 +350,31 @@ The control path (β unset) reproduces a122f38 bit for bit: validation accuracy 
 - for transport arms: β, θ (init / best / last), |Δθ| per β group, the Courant number and impulse horizons with the learned angles, and ablations (θ back to its initial value; each β group's features zeroed).
 
 On the completed g0 group it reproduces the numbers above (`docs/evidence/transport/g0-priority-analysis/analyze_runs_g0.json`).
+
+### Results (seed 0; `docs/evidence/transport/g5-clock-analysis/`)
+
+Trained at 2b3dc29 on pgi15-gpu13 (job 80059) after a PASS gate, smoke and profile. Validation and training-subset numbers only; the test split was not opened. One seed: the validation standard error is about 0.4 points and seed-to-seed variance has not been measured.
+
+| arm | best val | eval-mode train (4096) | train − val | per-frame peak (frame) | final frame | pooled − peak frame | val CE | per-step train loss at best |
+|---|---|---|---|---|---|---|---|---|
+| control β = 1 (g0) | 0.920 | 0.918 | −0.002 | 0.645 (86) | 0.24 | +0.27 | 1.15 | 1.77 |
+| β = 1/2 | **0.929** | 0.934 | +0.005 | 0.756 (97) | 0.40 | +0.17 | 0.89 | 1.58 |
+| β = 1/4 | 0.918 | 0.926 | +0.008 | 0.872 (121) | 0.73 | +0.05 | 0.75 | 1.41 |
+| β = 1/8 | 0.899 | 0.922 | +0.023 | 0.883 (141) | 0.85 | +0.02 | 0.78 | 1.39 |
+| mixed 1, 1/2, 1/4, 1/8 | 0.917 | 0.924 | +0.007 | 0.871 (118) | 0.81 | +0.05 | 0.72 | 1.40 |
+| TSS (g0) | 0.927 | 0.935 | +0.009 | 0.899 | 0.87 | +0.03 | 0.65 | 1.34 |
+| αP-S5 spatial (g0) | 0.936 | 0.944 | +0.008 | 0.900 | 0.84 | +0.04 | 0.65 | 1.31 |
+
+Measured:
+- **Horizons are set by β, not learned.** Impulse lag 90 % / 99 % with the learned angles: 32/39, 64/80, 104/119 frames for β = 1/2, 1/4, 1/8, identical to initialisation.
+- **Steering.** Mean |Δθ| 0.62–0.65 rad in the uniform arms (control 0.75). Returning θ to its initial value costs 0.9 / 0.8 / 1.2 points (β = 1/2, 1/4, 1/8).
+- **Mixed arm.** Zeroing one group's features gives 0.822 (β = 1), 0.743 (1/2), 0.435 (1/4), 0.662 (1/8): the readout relies most on the β = 1/4 lines, and the arm's per-frame profile, pooling gain and accuracy match the uniform β = 1/4 arm. Zeroing shifts the LayerNorm statistics, so this measures reliance, not marginal value.
+- **Matched updates = matched compute** within transport (identical step cost). Best validation at 300 / 600 / 900 s of training: β = 1/2 0.922 / 0.925 / 0.929; control 0.907 / 0.913 / 0.918; αP-S5 spatial 0.902 / 0.910 / 0.920.
+- **Costs unchanged by β.** 11.9 MiB compiled step temp, ~34 MiB peak device memory (≈474 MiB per process in nvidia-smi with the CUDA context), 14.2–14.7 s/epoch (≈2150 seq/s), ~84 % GPU utilisation.
+- **Stopping.** All runs stopped by patience with the learning rate at 72–82 % of peak (no annealing).
+
+Interpretation (hypotheses where marked):
+- Slower clocks make every frame better (peak 0.645 → 0.883, final 0.24 → 0.85) but make the frames redundant, so mean-logit pooling gains less (+0.27 → +0.02). β = 1/2 is the best of the tested trade-offs (measured). *Hypothesis:* with 12 cells per line, a slower clock spreads the same cells over a longer window and low-passes it (the pre-training transfer table: β = 1/8 cell 11 passes 4 Hz at 0.002), trading phonetic resolution for horizon.
+- The per-step training loss and the pooled validation CE both fall monotonically as β decreases while accuracy does not (measured): the objective rewards memory beyond what helps accuracy. *Hypothesis:* this is why the mixed readout leans on its slow lines; the mix also leaves only five lines per timescale.
+- The transport arms underfit rather than overfit (train ≈ val), except β = 1/8 (+2.3 points; *hypothesis:* slow features carry speaker cues on the speaker-disjoint split).
+- Relative to αP-S5 spatial (0.936), the remaining 0.7 points are present on training data (0.934 vs 0.944), so not generalisation; slower clocks reach αP-S5-spatial per-frame retention without closing it, so not memory horizon; the objective is identical across arms. The most likely remaining cause is the representation (fixed 12-cell linear bank, no learned temporal processing after the nonlinearity); expressivity and representation are not separable with these runs.

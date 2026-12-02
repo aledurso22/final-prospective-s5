@@ -1,0 +1,376 @@
+{
+ "rows": [
+  {
+   "run": "/Users/durso/s5-runs/transport-study/train-g5-clock-seed0/transport-online-U20-disc-b1-1_2-1_4-1_8",
+   "arm": "transport",
+   "learning": "online",
+   "lines": 20,
+   "cells": null,
+   "n_layers": 4,
+   "input_map": "disc",
+   "params": {
+    "total": 50974,
+    "steering": 20,
+    "readout": 50954
+   },
+   "storage": {
+    "forward_registers": 480,
+    "credit_registers": 240,
+    "payload_and_orientation": 80,
+    "persistent": 800,
+    "reverse_tape": 0,
+    "fixed_projection": 800
+   },
+   "epochs_run": 107,
+   "completed": true,
+   "best_val_accuracy": 0.9165541452876046,
+   "best_epoch": 86,
+   "train_seconds_total": 1571.7194075584412,
+   "peak_memory_bytes": 35804928,
+   "wall_seconds_total": 1651.5379965305328,
+   "grad_impl": "streaming",
+   "executed_storage": {
+    "recurrent": 560,
+    "credit": 240,
+    "total": 800,
+    "time_indexed": 0,
+    "implementation": "streaming"
+   },
+   "compiled_step_temp_bytes": 12515072,
+   "peak_memory_train_bytes": 19453952,
+   "seq_per_s": 2093.2728419884206,
+   "equal_updates": {
+    "1": 0.7812584391034296,
+    "5": 0.8709154739400486,
+    "10": 0.8857682959762355,
+    "20": 0.8990008101539293,
+    "50": 0.9076424520658926,
+    "100": 0.912233324331623
+   },
+   "time_to_quality": {
+    "0.7": {
+     "epoch": 0,
+     "updates": 961,
+     "train_seconds": 14.487146854400635
+    },
+    "0.8": {
+     "epoch": 1,
+     "updates": 1922,
+     "train_seconds": 28.96660280227661
+    },
+    "0.85": {
+     "epoch": 2,
+     "updates": 2883,
+     "train_seconds": 43.61837029457092
+    },
+    "0.9": {
+     "epoch": 14,
+     "updates": 14415,
+     "train_seconds": 218.92813730239868
+    },
+    "0.93": null
+   },
+   "group": "train-g5-clock-seed0",
+   "equal_compute": {
+    "60s": 0.8701053200108021,
+    "300s": 0.9057520928976506,
+    "900s": 0.9095328112341344,
+    "1180s": 0.9138536321901162,
+    "1800s": 0.9165541452876046,
+    "3600s": 0.9165541452876046
+   },
+   "equal_wall_clock": {
+    "300s": 0.9003510667026735,
+    "900s": 0.9095328112341344,
+    "1242s": 0.9138536321901162,
+    "1800s": 0.9165541452876046,
+    "3600s": 0.9165541452876046,
+    "7200s": 0.9165541452876046
+   }
+  },
+  {
+   "run": "/Users/durso/s5-runs/transport-study/train-g5-clock-seed0/transport-online-U20-disc-b1_2",
+   "arm": "transport",
+   "learning": "online",
+   "lines": 20,
+   "cells": null,
+   "n_layers": 4,
+   "input_map": "disc",
+   "params": {
+    "total": 50974,
+    "steering": 20,
+    "readout": 50954
+   },
+   "storage": {
+    "forward_registers": 480,
+    "credit_registers": 240,
+    "payload_and_orientation": 80,
+    "persistent": 800,
+    "reverse_tape": 0,
+    "fixed_projection": 800
+   },
+   "epochs_run": 83,
+   "completed": true,
+   "best_val_accuracy": 0.9289765055360518,
+   "best_epoch": 62,
+   "train_seconds_total": 1179.7100114822388,
+   "peak_memory_bytes": 35856128,
+   "wall_seconds_total": 1242.269688129425,
+   "grad_impl": "streaming",
+   "executed_storage": {
+    "recurrent": 560,
+    "credit": 240,
+    "total": 800,
+    "time_indexed": 0,
+    "implementation": "streaming"
+   },
+   "compiled_step_temp_bytes": 12515072,
+   "peak_memory_train_bytes": 19453952,
+   "seq_per_s": 2163.678017673917,
+   "equal_updates": {
+    "1": 0.7907102349446394,
+    "5": 0.8944099378881988,
+    "10": 0.9087226573048879,
+    "20": 0.9133135295706184,
+    "50": 0.925195787199568,
+    "100": null
+   },
+   "time_to_quality": {
+    "0.7": {
+     "epoch": 0,
+     "updates": 961,
+     "train_seconds": 14.257490634918213
+    },
+    "0.8": {
+     "epoch": 1,
+     "updates": 1922,
+     "train_seconds": 28.310978412628174
+    },
+    "0.85": {
+     "epoch": 1,
+     "updates": 1922,
+     "train_seconds": 28.310978412628174
+    },
+    "0.9": {
+     "epoch": 5,
+     "updates": 5766,
+     "train_seconds": 85.39115476608276
+    },
+    "0.93": null
+   },
+   "group": "train-g5-clock-seed0",
+   "equal_compute": {
+    "60s": 0.8965703483661895,
+    "300s": 0.9219551714825817,
+    "900s": 0.9289765055360518,
+    "1180s": 0.9289765055360518,
+    "1800s": 0.9289765055360518,
+    "3600s": 0.9289765055360518
+   },
+   "equal_wall_clock": {
+    "300s": 0.9219551714825817,
+    "900s": 0.928706454226303,
+    "1242s": 0.9289765055360518,
+    "1800s": 0.9289765055360518,
+    "3600s": 0.9289765055360518,
+    "7200s": 0.9289765055360518
+   }
+  },
+  {
+   "run": "/Users/durso/s5-runs/transport-study/train-g5-clock-seed0/transport-online-U20-disc-b1_4",
+   "arm": "transport",
+   "learning": "online",
+   "lines": 20,
+   "cells": null,
+   "n_layers": 4,
+   "input_map": "disc",
+   "params": {
+    "total": 50974,
+    "steering": 20,
+    "readout": 50954
+   },
+   "storage": {
+    "forward_registers": 480,
+    "credit_registers": 240,
+    "payload_and_orientation": 80,
+    "persistent": 800,
+    "reverse_tape": 0,
+    "fixed_projection": 800
+   },
+   "epochs_run": 83,
+   "completed": true,
+   "best_val_accuracy": 0.9176343505266,
+   "best_epoch": 62,
+   "train_seconds_total": 1186.6235930919647,
+   "peak_memory_bytes": 35876352,
+   "wall_seconds_total": 1250.3282980918884,
+   "grad_impl": "streaming",
+   "executed_storage": {
+    "recurrent": 560,
+    "credit": 240,
+    "total": 800,
+    "time_indexed": 0,
+    "implementation": "streaming"
+   },
+   "compiled_step_temp_bytes": 12515072,
+   "peak_memory_train_bytes": 19453952,
+   "seq_per_s": 2151.262920480796,
+   "equal_updates": {
+    "1": 0.7844990548204159,
+    "5": 0.871995679179044,
+    "10": 0.8925195787199568,
+    "20": 0.9046718876586551,
+    "50": 0.9119632730218742,
+    "100": null
+   },
+   "time_to_quality": {
+    "0.7": {
+     "epoch": 0,
+     "updates": 961,
+     "train_seconds": 14.445159673690796
+    },
+    "0.8": {
+     "epoch": 1,
+     "updates": 1922,
+     "train_seconds": 28.646342992782593
+    },
+    "0.85": {
+     "epoch": 2,
+     "updates": 2883,
+     "train_seconds": 42.86664938926697
+    },
+    "0.9": {
+     "epoch": 11,
+     "updates": 11532,
+     "train_seconds": 171.9819188117981
+    },
+    "0.93": null
+   },
+   "group": "train-g5-clock-seed0",
+   "equal_compute": {
+    "60s": 0.8709154739400486,
+    "300s": 0.9079125033756413,
+    "900s": 0.9173642992168513,
+    "1180s": 0.9176343505266,
+    "1800s": 0.9176343505266,
+    "3600s": 0.9176343505266
+   },
+   "equal_wall_clock": {
+    "300s": 0.9079125033756413,
+    "900s": 0.9165541452876046,
+    "1242s": 0.9176343505266,
+    "1800s": 0.9176343505266,
+    "3600s": 0.9176343505266,
+    "7200s": 0.9176343505266
+   }
+  },
+  {
+   "run": "/Users/durso/s5-runs/transport-study/train-g5-clock-seed0/transport-online-U20-disc-b1_8",
+   "arm": "transport",
+   "learning": "online",
+   "lines": 20,
+   "cells": null,
+   "n_layers": 4,
+   "input_map": "disc",
+   "params": {
+    "total": 50974,
+    "steering": 20,
+    "readout": 50954
+   },
+   "storage": {
+    "forward_registers": 480,
+    "credit_registers": 240,
+    "payload_and_orientation": 80,
+    "persistent": 800,
+    "reverse_tape": 0,
+    "fixed_projection": 800
+   },
+   "epochs_run": 83,
+   "completed": true,
+   "best_val_accuracy": 0.8992708614636781,
+   "best_epoch": 62,
+   "train_seconds_total": 1181.1117072105408,
+   "peak_memory_bytes": 35801600,
+   "wall_seconds_total": 1242.9870645999908,
+   "grad_impl": "streaming",
+   "executed_storage": {
+    "recurrent": 560,
+    "credit": 240,
+    "total": 800,
+    "time_indexed": 0,
+    "implementation": "streaming"
+   },
+   "compiled_step_temp_bytes": 12515072,
+   "peak_memory_train_bytes": 19453952,
+   "seq_per_s": 2161.1908644509467,
+   "equal_updates": {
+    "1": 0.736699972994869,
+    "5": 0.8403996759384283,
+    "10": 0.8676748582230623,
+    "20": 0.8790170132325141,
+    "50": 0.8919794761004591,
+    "100": null
+   },
+   "time_to_quality": {
+    "0.7": {
+     "epoch": 0,
+     "updates": 961,
+     "train_seconds": 14.317954063415527
+    },
+    "0.8": {
+     "epoch": 1,
+     "updates": 1922,
+     "train_seconds": 28.35869836807251
+    },
+    "0.85": {
+     "epoch": 5,
+     "updates": 5766,
+     "train_seconds": 85.16842603683472
+    },
+    "0.9": null,
+    "0.93": null
+   },
+   "group": "train-g5-clock-seed0",
+   "equal_compute": {
+    "60s": 0.8403996759384283,
+    "300s": 0.8838779368079935,
+    "900s": 0.8992708614636781,
+    "1180s": 0.8992708614636781,
+    "1800s": 0.8992708614636781,
+    "3600s": 0.8992708614636781
+   },
+   "equal_wall_clock": {
+    "300s": 0.8838779368079935,
+    "900s": 0.8965703483661895,
+    "1242s": 0.8992708614636781,
+    "1800s": 0.8992708614636781,
+    "3600s": 0.8992708614636781,
+    "7200s": 0.8992708614636781
+   }
+  }
+ ],
+ "budgets_s": [
+  60.0,
+  300.0,
+  900.0,
+  1179.7100114822388,
+  1800.0,
+  3600.0
+ ],
+ "wall_budgets_s": [
+  300.0,
+  900.0,
+  1242.269688129425,
+  1800.0,
+  3600.0,
+  7200.0
+ ],
+ "thresholds": [
+  0.7,
+  0.8,
+  0.85,
+  0.9,
+  0.93
+ ],
+ "note": "validation split only; one seed is a feasibility result"
+}
