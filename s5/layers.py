@@ -1,4 +1,6 @@
 from flax import linen as nn
+
+from s5.norm import layer_norm
 import jax
 
 
@@ -44,7 +46,7 @@ class SequenceLayer(nn.Module):
             self.norm = nn.BatchNorm(use_running_average=not self.training,
                                      momentum=self.bn_momentum, axis_name='batch')
         else:
-            self.norm = nn.LayerNorm()
+            self.norm = layer_norm()
 
         self.drop = nn.Dropout(
             self.dropout,

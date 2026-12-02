@@ -18,6 +18,8 @@ import jax
 import jax.numpy as jnp
 from flax import linen as nn
 
+from s5.norm import layer_norm
+
 from s5.transport import line as TL
 
 
@@ -43,7 +45,7 @@ class TransportClassifier(nn.Module):
             raise ValueError(f"unknown readout {self.readout!r}")
         self.steering = self.param(
             "steering", lambda k, s: TL.init_theta(k, s[0]), (self.lines,))
-        self.readout_norm = nn.LayerNorm()
+        self.readout_norm = layer_norm()
         self.readout_proj = nn.Dense(self.readout_width)
         self.mlp_in = nn.Dense(self.mlp_hidden)
         self.mlp_out = nn.Dense(self.d_output)

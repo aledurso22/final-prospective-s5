@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=ts-train
 #SBATCH --partition=pgi15
-#SBATCH --nodelist=pgi15-gpu9
+#SBATCH --nodelist=pgi15-gpu13
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32

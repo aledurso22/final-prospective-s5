@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared settings of the transport / TSS / S5 campaign on ONE node (pgi15-gpu9).
+# Shared settings of the transport / TSS / S5 campaign on ONE node (pgi15-gpu13; first gate on pgi15-gpu9).
 # SOURCE this. Works inside an interactive allocation or an sbatch job; never
 # submits anything itself. Paths can be overridden from the environment.
 set -euo pipefail

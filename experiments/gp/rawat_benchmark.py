@@ -748,6 +748,10 @@ def main(argv=None):
                          "S5 spatial; per_step, LayerNorm)")
     ap.add_argument("--timing_steps", type=int, default=2,
                     help="integration mode: timed steady-state steps")
+    ap.add_argument("--smoke_batches", type=int, default=None,
+                    help="SMOKE TEST ONLY (not a result): each epoch trains on its first "
+                         "N batches and validates on the first N*batch validation "
+                         "sequences; the optimizer schedule, model and step are the real ones")
     ap.add_argument("--expect_split_scheme", default=None,
                     choices=list(SC.SPLIT_SCHEMES),
                     help="refuse a cache whose manifest records another split")
@@ -779,6 +783,8 @@ def main(argv=None):
         args.objective = PUBLISHED_OBJECTIVE[args.learning]
     if args.learning != "hybrid" and args.exact_groups != "none":
         ap.error("--exact_groups is only meaningful with --learning hybrid")
+    if args.smoke_batches is not None and (args.smoke_batches < 1 or args.mode != "train"):
+        ap.error("--smoke_batches needs a positive N and --mode train")
     if args.grad_impl == "streaming" and streaming_supported(args):
         ap.error(streaming_supported(args))
     process_start = time.time()
@@ -951,12 +957,16 @@ def main(argv=None):
         return rec
 
     Xva, Yva = data["val"]
+    if args.smoke_batches:
+        Xva, Yva = Xva[:args.smoke_batches * args.batch], Yva[:args.smoke_batches * args.batch]
     stop_after = (args.epochs if args.max_epochs_this_job is None
                   else min(args.epochs, start_epoch + args.max_epochs_this_job))
     for epoch in range(start_epoch, stop_after):
         t0 = time.time()
         tot_loss = tot_acc = nb = 0.0
-        for idx in SC.epoch_batches(Xtr.shape[0], args.batch, args.seed, epoch):
+        for b, idx in enumerate(SC.epoch_batches(Xtr.shape[0], args.batch, args.seed, epoch)):
+            if args.smoke_batches and b >= args.smoke_batches:
+                break
             sel = onp.sort(idx)
             xb = jnp.asarray(onp.asarray(Xtr[sel]))
             yb = jnp.asarray(Ytr[sel])
@@ -978,7 +988,8 @@ def main(argv=None):
                    train_loss=tot_loss / nb, train_acc=tot_acc / nb,
                    val_accuracy=val["accuracy"],
                    val_cross_entropy=val["cross_entropy"],
-                   grad_norm=float(gn), epoch_s=time.time() - t0, train_s=train_s,
+                   grad_norm=float(gn), param_norm=float(optax.global_norm(state.params)),
+                   epoch_s=time.time() - t0, train_s=train_s,
                    updates=int(state.step),
                    peak_memory_before_val_bytes=peak_train,
                    peak_memory_bytes=peak_memory_bytes(),

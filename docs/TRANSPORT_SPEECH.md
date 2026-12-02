@@ -165,7 +165,7 @@ The full suite also passes in a fresh minimal venv containing only the pinned pa
 4. The pilot uses one seed, which is feasibility, not a conclusion.
 5. The streaming rules run a sequential loop over the 161 frames. Their GPU speed is unmeasured until the profile job runs; on CPU they are 4-6x slower per step than reverse mode (§8).
 
-## 7. Batch jobs (pgi15-gpu9)
+## 7. Batch jobs (pgi15-gpu13)
 
 `slurm/` holds standalone Slurm jobs; each takes the full commit as its first
 argument and stops unless the checkout at `/Local/durso/final-prospective-s5-transport`
@@ -181,6 +181,22 @@ allocates (`CUDA_VISIBLE_DEVICES`), one per arm.
 | whole chain | `bash slurm/submit_campaign.sh <sha>` | setup → gate → profile → g0-priority (g1–g4 retained, not submitted) |
 | chain without setup | `START_AT=gate bash slurm/submit_campaign.sh <sha>` | gate → profile → g0-priority (no reinstall, no cache rebuild) |
 | diagnosis of a failed gate | `sbatch slurm/diagnose_gate.sbatch <sha> <failed gate root>` | 1 GPU, 2 h; not a gate |
+| training smoke test (needs PASS gate) | `sbatch slurm/smoke.sbatch <sha>` | 4 GPUs, 2 h |
+| **consolidated chain** | `bash slurm/submit_chain.sh <sha> <failed gate root>` | verify → gate → smoke → profile → g0-priority, each `afterok` on the previous one; no setup |
+
+**Training smoke test** (`bin/run_experiments/study_smoke.sh`, `experiments/transport/smoke_check.py`). Runs the four g0-priority configurations with their exact runner flags (batch 32, real data, real optimizer schedule, float32) and `--smoke_batches 20`: 20 updates per epoch, validation on the first 640 validation sequences.
+- `split/`: two epochs, then a second process resumes from the `last` checkpoint for a third.
+- `continuous/`: three epochs in one process.
+
+Checks:
+- compilation and the expected gradient implementation;
+- updates N, 2N and 3N;
+- finite loss, gradient norm and validation metrics;
+- the parameters' global norm changes every epoch;
+- `last` and `best` checkpoints exist;
+- resume reproduces the uninterrupted run (relative difference ≤ 1e-6).
+
+On CPU (synthetic cache, N = 3), all four arms pass, and resume reproduces the uninterrupted run exactly.
 
 **Matmul precision.** Every check runs at `JAX_DEFAULT_MATMUL_PRECISION=highest`,
 the precision training uses (runner `--matmul_precision`, default `highest`).
@@ -237,6 +253,17 @@ Parameters are fixed within each batch of 32 sequences, and the update is applie
 | transport U20 | 1.46 (7.3 raw input frames) | 243 |
 | TSS P177 | 1.34 | 250 |
 | αP spatial | 1.00 | 177 |
+
+**LayerNorm variance (gate 2 finding, fixed).** At "highest", one float32 test still failed on the GPU: `test_tss_structured_rtrl_equals_reverse_mode[1-False]`, with stream vs reverse-mode at 4.97e-3 against a 2e-3 tolerance.
+- *Cause.* With one cell, the readout LayerNorm sees two features. Its input cotangent is then a cancellation, ε/(d²+ε)^{3/2} with d = (a−b)/2. flax's default single-pass variance, E[x²]−E[x]², has a float32 rounding error that is large relative to that small value.
+- *Size (CPU, against float64).* Feature cotangent error 5.1e-2 single-pass vs 1.6e-5 two-pass. The reverse-mode reference (the model) carried the error, mostly in `tss.W`, at about 4e-3 relative; the streaming engine's own LayerNorm was already two-pass.
+- *Fix.* Every LayerNorm of the four configurations now uses `s5.norm.layer_norm()` = `nn.LayerNorm(use_fast_variance=False)`. It is the same function in exact arithmetic: the float64 gradient changes by 1.3e-11 and the parameter tree is identical.
+- *Result (CPU float32).* The test value falls from 5.2e-4 to 9.2e-5, and reverse-mode's error against float64 from 5.1e-4 to 1.1e-4.
+
+**Float32 margin audit (CPU).** The gate's float32 suites were rerun with every float32 tolerance divided by 10.
+- 140 tests pass.
+- Only `test_online_hybrid::test_hybrid_step_uses_exact_gradient_exactly_where_selected` has less margin: its worst entry is at 0.30 of the tolerance, about 2 float32 ulps at the gradient scale. This is the hybrid rule, which is not a campaign arm.
+- The probe validate sections are all at 0.5% of their thresholds or less.
 
 **Optimizer amplification (float32).** The first AdamW step is −lr·g/(|g|+ε) per entry, a nearly sign-like map. Entries with |g| near ε turn a small gradient difference into a much larger relative update difference. On CPU at `highest`:
 - grad_rel 1.7–2.8e-7 gives update_rel 2.8–7.5e-5, an amplification of about 160–410×;

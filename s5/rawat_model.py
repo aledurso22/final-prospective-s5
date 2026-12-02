@@ -26,6 +26,8 @@ reproduction of the published number, not the comparison between arms.
 import jax.numpy as np
 from flax import linen as nn
 
+from s5.norm import layer_norm
+
 from .seq_model import StackedEncoderModel, masked_meanpool
 
 
@@ -70,7 +72,7 @@ class RawatClassifier(nn.Module):
         self.readout_norm = (
             nn.BatchNorm(use_running_average=not self.training,
                          momentum=self.bn_momentum, axis_name="batch")
-            if self.batchnorm and self.final_norm == "default" else nn.LayerNorm())
+            if self.batchnorm and self.final_norm == "default" else layer_norm())
         self.readout_proj = nn.Dense(self.readout_width)
         self.mlp_in = nn.Dense(self.mlp_hidden)
         self.mlp_out = nn.Dense(self.d_output)

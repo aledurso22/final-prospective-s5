@@ -36,6 +36,8 @@ import jax
 import jax.numpy as jnp
 from flax import linen as nn
 
+from s5.norm import layer_norm
+
 from s5.rawat_s5 import diagonal_scan_drive
 
 RULES = ("rtrl", "spatial")
@@ -98,7 +100,7 @@ class TSSClassifier(nn.Module):
         # one dict-valued parameter: the three leaves are initialised jointly
         # (omega and W depend on the sampled tau), as in the archive
         self.tss = self.param("tss", lambda k: init_memory(k, self.cells, self.n_in))
-        self.readout_norm = nn.LayerNorm()
+        self.readout_norm = layer_norm()
         self.readout_proj = nn.Dense(self.readout_width)
         self.mlp_in = nn.Dense(self.mlp_hidden)
         self.mlp_out = nn.Dense(self.d_output)

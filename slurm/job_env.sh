@@ -1,5 +1,5 @@
 # Preamble of every slurm/*.sbatch job of the transport / TSS / S5 campaign.
-# SOURCED on pgi15-gpu9 by the job itself (never submitted). The job's first
+# SOURCED on the job node (pgi15-gpu13) by the job itself (never submitted). The job's first
 # argument must be the full 40-hex commit; the checkout must be exactly that
 # commit with no modified tracked file, or the job stops before doing anything.
 set -euo pipefail

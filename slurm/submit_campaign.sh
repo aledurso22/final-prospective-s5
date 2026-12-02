@@ -1,15 +1,16 @@
 #!/bin/bash
 # Submit the whole campaign as a dependency chain (run where `sbatch` works and
-# this checkout is readable, e.g. a shell on pgi15-gpu9):
+# this checkout is readable, e.g. a shell on pgi15-gpu13):
 #   bash slurm/submit_campaign.sh <full sha>
-# setup -> gate -> profile -> g0-priority   (seed 0; the first campaign)
+# setup -> gate -> smoke -> profile -> g0-priority   (seed 0; the first campaign)
 # START_AT=gate skips setup (venv and caches already PASSed on this node; no
 # reinstall, no cache rebuild):  START_AT=gate bash slurm/submit_campaign.sh <sha>
 # The retained groups g1-g4 are NOT submitted; add them later with
 #   sbatch slurm/train.sbatch <sha> <group>
 # - every later job needs the gate to PASS (afterok); if it fails, Slurm
 #   cancels the rest (--kill-on-invalid-dep);
-# - groups follow each other whatever the previous group's exit (afterany);
+# - the first group needs smoke and profile to PASS; later groups follow each
+#   other whatever the previous group's exit (afterany);
 #   each group job re-checks the gate itself.
 # It also copies the job scripts to $STUDY_RUNS/slurm/scripts so that later
 # (re)submissions also work from the head node, where /Local is not visible.
@@ -32,8 +33,9 @@ case "${START_AT:-setup}" in
   *) echo "FAIL: START_AT must be setup or gate" >&2; exit 2 ;;
 esac
 echo "gate     $G"
-P=$(sb --dependency=afterok:$G "$HERE/profile.sbatch" "$SHA");          echo "profile  $P"
-PREV="afterany:$P"
+K=$(sb --dependency=afterok:$G "$HERE/smoke.sbatch" "$SHA");            echo "smoke    $K"
+P=$(sb --dependency=afterok:$K "$HERE/profile.sbatch" "$SHA");          echo "profile  $P"
+PREV="afterok:$P"
 for grp in ${CAMPAIGN_GROUPS:-g0-priority}; do
   J=$(sb --dependency=afterok:$G,$PREV "$HERE/train.sbatch" "$SHA" "$grp" 0)
   echo "$grp $J"; PREV="afterany:$J"

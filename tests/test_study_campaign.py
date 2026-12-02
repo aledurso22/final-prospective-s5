@@ -110,3 +110,33 @@ def test_summary_from_a_real_runner_group(tmp_path):
     assert all(r["train_seconds_total"] > 0 and r["storage"] for r in rows)
     s = json.loads((root / "summary.json").read_text())
     assert "equal_compute" in s["rows"][0] and (root / "curves.csv").exists()
+
+
+def test_submit_chain_is_strictly_sequential(tmp_path):
+    """verify -> gate -> smoke -> profile -> g0-priority, each afterok on the
+    previous one, every job on pgi15-gpu13 (sbatch intercepted; never Slurm)."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "sbatch").write_text('#!/bin/bash\nn=$(( $(cat "$CAPTURE/n" 2>/dev/null || echo 0) + 1 ))\n'
+                                 'echo $n > "$CAPTURE/n"\nprintf "%s\\n" "$@" > "$CAPTURE/args$n"\necho $((100+n))\n')
+    (fake / "sbatch").chmod(0o755)
+    gate = tmp_path / "gate"
+    (gate / "logs").mkdir(parents=True)
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True,
+                         text=True).stdout.strip()
+    env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "CAPTURE": str(tmp_path),
+           "STUDY_RUNS": str(tmp_path / "runs")}
+    r = subprocess.run(["bash", "slurm/submit_chain.sh", sha, str(gate)], cwd=ROOT,
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+    jobs = [(tmp_path / f"args{i}").read_text().split("\n") for i in range(1, 6)]
+    scripts = [next(a for a in j if a.endswith(".sbatch")).rsplit("/", 1)[1] for j in jobs]
+    assert scripts == ["diagnose_gate.sbatch", "gate.sbatch", "smoke.sbatch",
+                       "profile.sbatch", "train.sbatch"]
+    assert not any(a.startswith("--dependency") for a in jobs[0])
+    for i in range(1, 5):
+        assert f"--dependency=afterok:{100 + i}" in jobs[i], jobs[i]
+        assert "--kill-on-invalid-dep=yes" in jobs[i]
+    assert jobs[4][-4:-1] == [sha, "g0-priority", "0"]
+    for s in scripts:
+        assert "#SBATCH --nodelist=pgi15-gpu13" in (ROOT / "slurm" / s).read_text()
