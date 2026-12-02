@@ -5,7 +5,10 @@ split, causal LayerNorm, per_step objective):
 
     native_s5:full[@L<n>]  native_s5:spatial[@L<n>]  alpha_p_s5:full[@L<n>]  alpha_p_s5:spatial[@L<n>]
     native_s5:structured                       one layer, fixed input projection
-    transport:<full|online|current>:<lines>[:disc|:unit_circle]   (default disc)
+    transport:<full|online|current>:<lines>[:disc|:unit_circle][:beta=<b>[,<b>...]]
+        (default disc). beta: FIXED per-line clock multipliers, c = beta c_original
+        (fractions like 1/4; one value for all lines, or a list cycled over the
+        lines, line u -> entry u mod len). Name suffix -b1_4, -b1-1_2-1_4-1_8.
     tss:<rtrl|spatial>:<cells>
 
 S5 shapes: width/state 64 (paper Table 2); depth from @L<n>, else --n_layers.
@@ -44,12 +47,19 @@ def parse(spec, n_layers=2, width=64):
         return dict(name="native_s5-structured-L1",
                     flags=["--arm", "native_s5", "--learning", "structured", "--d_model", str(width),
                            "--ssm_size", str(width), "--n_layers", "1"] + COMMON)
-    m = re.fullmatch(r"transport:(full|online|current):([1-9]\d*)(?::(disc|unit_circle))?", spec)
+    m = re.fullmatch(r"transport:(full|online|current):([1-9]\d*)(?::(disc|unit_circle))?"
+                     r"(?::beta=([0-9/.]+(?:,[0-9/.]+)*))?", spec)
     if m:
         imap = m.group(3) or "disc"
-        return dict(name=f"transport-{m.group(1)}-U{m.group(2)}-{imap}",
-                    flags=["--arm", "transport", "--learning", m.group(1), "--lines", m.group(2),
-                           "--input_map", imap] + COMMON
+        name = f"transport-{m.group(1)}-U{m.group(2)}-{imap}"
+        flags = ["--arm", "transport", "--learning", m.group(1), "--lines", m.group(2),
+                 "--input_map", imap]
+        if m.group(4):
+            from s5.transport.line import parse_clock_scale
+            parse_clock_scale(m.group(4), int(m.group(2)))      # ValueError on a bad spec
+            name += "-b" + "-".join(v.replace("/", "_") for v in m.group(4).split(","))
+            flags += ["--clock_scale", m.group(4)]
+        return dict(name=name, flags=flags + COMMON
                     + (STREAMING if m.group(1) == "online" else []))
     m = re.fullmatch(r"tss:(rtrl|spatial):([1-9]\d*)", spec)
     if m:

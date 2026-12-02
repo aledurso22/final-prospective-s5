@@ -13,7 +13,8 @@
 #   sbatch slurm/train.sbatch <full sha> <group> [seed, default 0]
 # groups: g0-priority (first campaign: transport U20 online, TSS P177 rtrl,
 #         alpha-P S5 64/64/2 spatial and full); retained for later:
-#         g1-pilot-shallow g2-pilot-s5 g3-shallow-controls g4-matched-reference
+#         g1-pilot-shallow g2-pilot-s5 g3-shallow-controls g4-matched-reference;
+#         g5-clock (transport with fixed clock multipliers beta, control = g0 transport)
 # - refuses without a PASS gate at the same commit (newest one is used);
 # - AUTOMATIC RESUME: if the group directory already exists (time limit, node
 #   failure, cancellation), resubmitting the same command continues every

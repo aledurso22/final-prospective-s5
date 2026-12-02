@@ -1,7 +1,8 @@
 #!/bin/bash
 # TRAINING SMOKE TEST of the priority group (not a result; trains nothing kept):
-#   GPUS="0 1 2 3" EXPECTED_COMMIT=<sha> GATE_ROOT=<PASS gate> bash bin/run_experiments/study_smoke.sh
-# For each g0-priority arm, on its own GPU, with the EXACT runner flags of the
+#   GPUS="0 1 2 3" EXPECTED_COMMIT=<sha> GATE_ROOT=<PASS gate> [SMOKE_GROUP=g5-clock] \
+#     bash bin/run_experiments/study_smoke.sh
+# For each arm of SMOKE_GROUP (default g0-priority), on its own GPU, with the EXACT runner flags of the
 # campaign (batch 32, real optimizer schedule, real data, float32) and
 # --smoke_batches N (default 20) updates per epoch:
 #   split/       2 epochs, then a second process RESUMES for epoch 3
@@ -16,12 +17,15 @@ study_require_commit
 : "${GATE_ROOT:?set GATE_ROOT to a PASS gate at this commit}"
 "$PY" -m experiments.s5_online.report check-gate "$GATE_ROOT" "$EXPECTED_COMMIT"
 N="${SMOKE_BATCHES:-20}"; N_LAYERS="${N_LAYERS:-2}"
-read -r -a A <<< "$PRIORITY_ARMS"; read -r -a G <<< "$GPUS"
+SMOKE_GROUP="${SMOKE_GROUP:-g0-priority}"
+SMOKE_ARMS="$(group_arms "$SMOKE_GROUP")"
+[[ -n "$SMOKE_ARMS" ]] || { echo "FAIL: unknown group $SMOKE_GROUP" >&2; exit 1; }
+read -r -a A <<< "$SMOKE_ARMS"; read -r -a G <<< "$GPUS"
 [[ "${#A[@]}" == "${#G[@]}" ]] || { echo "FAIL: ${#A[@]} arms but ${#G[@]} GPUs" >&2; exit 1; }
 ROOT="$STUDY_RUNS/smoke-$(date +%Y%m%d-%H%M%S)-${SLURM_JOB_ID:-nojob}"
 [[ ! -e "$ROOT" ]] || { echo "FAIL: $ROOT exists" >&2; exit 1; }
 mkdir -p "$ROOT"/{logs,status}
-study_metadata "$ROOT" "training smoke test, gate $GATE_ROOT, $N batches per epoch"
+study_metadata "$ROOT" "training smoke test of $SMOKE_GROUP, gate $GATE_ROOT, $N batches per epoch"
 echo "smoke -> $ROOT ($N batches/epoch)"
 run() {  # run DIR GPU EPOCHS_THIS_PROCESS LOG FLAGS...
   local dir="$1" gpu="$2" ep="$3" log="$4"; shift 4

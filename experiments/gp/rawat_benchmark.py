@@ -133,7 +133,7 @@ PUBLISHED_OBJECTIVE = {"full": "pooled_features", "spatial": "per_step"}
 def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
                 objective="pooled_features", norm="batch", final_norm="default",
                 lines=None, projection_seed=0, cells=None, input_map="unit_circle",
-                disc_scale=None, batched=True):
+                disc_scale=None, batched=True, clock_scale=None):
     """batched=False returns the single-sequence module with the SAME parameter
     tree (the streaming gradients differentiate one sequence at a time)."""
     if arm in TSS_ARMS:
@@ -167,7 +167,8 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
                    projection_seed=projection_seed,
                    input_map=input_map,
                    disc_scale=None if disc_scale is None
-                   else tuple(float(v) for v in disc_scale))
+                   else tuple(float(v) for v in disc_scale),
+                   clock_scale=TL.parse_clock_scale(clock_scale, lines))
     if learning in ("online", "current"):
         raise ValueError(f"learning {learning!r} is defined for the transport arm only")
     if learning not in LEARNING_RULES:
@@ -503,7 +504,8 @@ def model_options(args):
     if args.arm in TRANSPORT_ARMS:
         opts.update(lines=args.lines, projection_seed=args.projection_seed,
                     input_map=getattr(args, "input_map", "unit_circle"),
-                    disc_scale=getattr(args, "disc_scale", None))
+                    disc_scale=getattr(args, "disc_scale", None),
+                    clock_scale=getattr(args, "clock_scale", None))
     if args.arm in TSS_ARMS:
         opts.update(cells=args.cells)
     return opts
@@ -694,6 +696,11 @@ def main(argv=None):
     ap.add_argument("--input_map", default="disc", choices=list(TL.INPUT_MAPS),
                     help="transport only: disc (reaching-study map, fixed training-split "
                          "scale; primary) or unit_circle (reference)")
+    ap.add_argument("--clock_scale", default=None,
+                    help="transport only: FIXED per-line clock multipliers beta in (0, 1], "
+                         "c = beta c_original. One value for every line ('1/4') or a "
+                         "comma list cycled over the lines ('1,1/2,1/4,1/8': line u gets "
+                         "entry u mod 4). Default: the original clock")
     ap.add_argument("--cells", type=int, default=None,
                     help="tss only: number of complex memory cells")
     ap.add_argument("--data_cache", required=True)
@@ -756,6 +763,8 @@ def main(argv=None):
                     choices=list(SC.SPLIT_SCHEMES),
                     help="refuse a cache whose manifest records another split")
     args = ap.parse_args(argv)
+    if args.clock_scale is not None and args.arm not in TRANSPORT_ARMS:
+        ap.error("--clock_scale is defined for the transport arm only")
     if args.arm in TRANSPORT_ARMS:
         if args.learning not in TRANSPORT_RULES:
             ap.error(f"transport learning must be one of {TRANSPORT_RULES}")
@@ -763,6 +772,10 @@ def main(argv=None):
             ap.error("transport needs explicit --objective and --lines")
         if args.norm != "layer" or args.final_norm != "layer":
             ap.error("transport uses the LayerNorm readout: --norm layer --final_norm layer")
+        try:
+            TL.parse_clock_scale(args.clock_scale, args.lines)
+        except ValueError as e:
+            ap.error(str(e))
     elif args.arm in TSS_ARMS:
         if args.learning not in TSS_RULES:
             ap.error(f"tss learning must be one of {TSS_RULES}")
@@ -856,6 +869,11 @@ def main(argv=None):
                               cells=TL.NC, wind=TL.WIND,
                               strength=TL.STRENGTH, width=TL.WIDTH,
                               input_map=args.input_map, disc=disc_info,
+                              clock_scale=dict(
+                                  spec=args.clock_scale,
+                                  beta=TL.parse_clock_scale(args.clock_scale, args.lines),
+                                  definition="fixed per-line multiplier of the writing "
+                                             "clock, c = beta c_original (None = 1)"),
                               reference="transport_tss_cpu/transport_step.hpp; "
                                         "transport_full.cpp sha256 e376a932")
     meta_extra = dict(arm=args.arm, arm_definition=arm_definition,

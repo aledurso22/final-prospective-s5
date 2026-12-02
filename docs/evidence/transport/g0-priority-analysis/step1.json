@@ -1,0 +1,94 @@
+{
+ "transport-online-U20-disc": {
+  "best_epoch": 65,
+  "recorded": {
+   "accuracy": 0.919524709694842,
+   "cross_entropy": 1.1529028009409006,
+   "epoch": 65
+  },
+  "local_val": {
+   "accuracy": 0.919524709694842,
+   "cross_entropy": 1.1529028261799186,
+   "n": 3703
+  },
+  "init_val": {
+   "accuracy": 0.08992708614636781,
+   "cross_entropy": 2.3585453059201367,
+   "n": 3703
+  },
+  "train4096_eval": {
+   "accuracy": 0.917724609375,
+   "cross_entropy": 1.1615039445459843,
+   "n": 4096
+  }
+ },
+ "tss-rtrl-P177": {
+  "best_epoch": 48,
+  "recorded": {
+   "accuracy": 0.9265460437483122,
+   "cross_entropy": 0.6545797232644094,
+   "epoch": 48
+  },
+  "local_val": {
+   "accuracy": 0.9265460437483122,
+   "cross_entropy": 0.6545796653176847,
+   "n": 3703
+  },
+  "init_val": {
+   "accuracy": 0.0820955981636511,
+   "cross_entropy": 2.3962307403836416,
+   "n": 3703
+  },
+  "train4096_eval": {
+   "accuracy": 0.93505859375,
+   "cross_entropy": 0.6527974959462881,
+   "n": 4096
+  }
+ },
+ "alpha_p_s5-spatial-L2": {
+  "best_epoch": 93,
+  "recorded": {
+   "accuracy": 0.9362678908992709,
+   "cross_entropy": 0.6521585159548997,
+   "epoch": 93
+  },
+  "local_val": {
+   "accuracy": 0.9362678908992709,
+   "cross_entropy": 0.6521593218006831,
+   "n": 3703
+  },
+  "init_val": {
+   "accuracy": 0.10315960032406157,
+   "cross_entropy": 2.3855641834033428,
+   "n": 3703
+  },
+  "train4096_eval": {
+   "accuracy": 0.94384765625,
+   "cross_entropy": 0.6550915483385324,
+   "n": 4096
+  }
+ },
+ "alpha_p_s5-full-L2": {
+  "best_epoch": 58,
+  "recorded": {
+   "accuracy": 0.9476100459087227,
+   "cross_entropy": 0.5778041178234326,
+   "epoch": 58
+  },
+  "local_val": {
+   "accuracy": 0.9476100459087227,
+   "cross_entropy": 0.5778041574847463,
+   "n": 3703
+  },
+  "init_val": {
+   "accuracy": 0.10315960032406157,
+   "cross_entropy": 2.3855641834033428,
+   "n": 3703
+  },
+  "train4096_eval": {
+   "accuracy": 0.986083984375,
+   "cross_entropy": 0.4920002520084381,
+   "n": 4096
+  }
+ }
+}

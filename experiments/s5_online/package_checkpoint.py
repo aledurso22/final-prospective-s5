@@ -86,7 +86,7 @@ def package(run_dir, out, checkpoint="best", n_val=128, data_root=None, seed=0):
     if transport:
         opts.update(lines=c["lines"], projection_seed=c.get("projection_seed", 0),
                     input_map=c.get("input_map", "unit_circle"),
-                    disc_scale=c.get("disc_scale"))
+                    disc_scale=c.get("disc_scale"), clock_scale=c.get("clock_scale"))
     if tss:
         opts.update(cells=c["cells"])
     data, manifest = SC.load_splits(c["data_cache"], ("train", "val"))

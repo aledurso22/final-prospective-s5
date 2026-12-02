@@ -34,6 +34,15 @@ Learning rules exposed by `bank`:
 The sensory inputs (X, Y) are fixed (no gradient is returned to them): the
 validated identity concerns independent lines and their steering parameters,
 not learned input projections or stacked transport layers.
+
+Clock multiplier (optional, `beta`): a FIXED per-line constant beta_u in (0, 1]
+scales the writing clock, c -> beta c. Its steering derivatives scale with it
+(d -> beta d, dd -> beta dd: beta does not depend on theta), and every other
+coefficient (A, C, sa, sc, wa, wc and their derivatives) is the SAME function
+of the scaled (c, d, dd) as before, so the three registers remain the exact
+theta-derivatives and dR/dtheta = b w holds unchanged. Equivalently the clock
+normaliser becomes WIDTH / beta. beta = None is the original learner, bit for bit
+(the multiplication is skipped, not applied with 1).
 """
 from __future__ import annotations
 
@@ -51,14 +60,21 @@ FEATURES = 2 * NC
 RULES = ("full", "online", "current")
 
 
-def clock(theta, X, Y, frozen=False):
-    """`clock_at` of transport_step.hpp (historical=False). Returns 9 coefficients."""
+def clock(theta, X, Y, frozen=False, beta=None):
+    """`clock_at` of transport_step.hpp (historical=False). Returns 9 coefficients.
+
+    beta: optional fixed per-line clock multiplier (broadcast like theta),
+    c = beta (1 + s ax) / WIDTH; see the module docstring."""
     s = STRENGTH
     ax = jnp.cos(theta) * X + jnp.sin(theta) * Y
     bx = -jnp.sin(theta) * X + jnp.cos(theta) * Y
     c = (1. + s * ax) / WIDTH
     d = s * bx / WIDTH
     dd = -s * ax / WIDTH
+    if beta is not None:
+        if frozen:
+            raise ValueError("the frozen-profile control is defined for beta = 1 only")
+        c, d, dd = beta * c, beta * d, beta * dd
     A = (c - 1) * (c - 2) / 6
     C = (c * c - 1) / 6
     sa = (3 * c * c - 6 * c + 2) / 6
@@ -124,11 +140,12 @@ def step(field, q, ac, as_, px, py, lastx, lasty, registers=3):
     return new, feature, response
 
 
-def run(theta, X, Y, registers=3, frozen=False):
+def run(theta, X, Y, registers=3, frozen=False, beta=None):
     """Scan a bank of U lines over one sequence.
 
-    theta (U,), X, Y (T, U) fixed sensory coordinates. Returns features
-    (T, U, 24) and responses (T, U, 24) (current-write-only when registers=2).
+    theta (U,), X, Y (T, U) fixed sensory coordinates, beta (U,) optional fixed
+    clock multipliers. Returns features (T, U, 24) and responses (T, U, 24)
+    (current-write-only when registers=2).
     """
     T, U = X.shape
     chi = jnp.arctan2(Y[0], X[0])
@@ -140,7 +157,7 @@ def run(theta, X, Y, registers=3, frozen=False):
     def body(carry, inp):
         field, lx, ly = carry
         x, y, px, py = inp
-        q = clock(theta, x, y, frozen)
+        q = clock(theta, x, y, frozen, beta)
         field, f, r = step(field, q, ac, as_, px, py, lx, ly, registers)
         return (field, px, py), (f, r)
 
@@ -148,24 +165,25 @@ def run(theta, X, Y, registers=3, frozen=False):
     return feat, resp
 
 
-def _features_full(theta, X, Y, frozen):
-    return run(theta, X, Y, registers=2, frozen=frozen)[0]
+def _features_full(theta, X, Y, frozen, beta=None):
+    return run(theta, X, Y, registers=2, frozen=frozen, beta=beta)[0]
 
 
 def _make_credit_rule(registers):
     @partial(jax.custom_vjp, nondiff_argnums=(3,))
-    def bank(theta, X, Y, frozen):
-        return run(theta, X, Y, registers=2, frozen=frozen)[0]
+    def bank(theta, X, Y, frozen, beta):
+        return run(theta, X, Y, registers=2, frozen=frozen, beta=beta)[0]
 
-    def fwd(theta, X, Y, frozen):
-        feat, resp = run(theta, X, Y, registers=registers, frozen=frozen)
-        return feat, (resp, X, Y)
+    def fwd(theta, X, Y, frozen, beta):
+        feat, resp = run(theta, X, Y, registers=registers, frozen=frozen, beta=beta)
+        return feat, (resp, X, Y, beta)
 
     def bwd(frozen, res, g):
-        resp, X, Y = res
+        resp, X, Y, beta = res
         theta_bar = jnp.einsum("tuj,tuj->u", g, resp)
-        # fixed sensory inputs: no gradient is claimed for them
-        return theta_bar, jnp.zeros_like(X), jnp.zeros_like(Y)
+        # fixed sensory inputs and fixed clock multipliers: no gradient is claimed
+        return (theta_bar, jnp.zeros_like(X), jnp.zeros_like(Y),
+                None if beta is None else jnp.zeros_like(beta))
 
     bank.defvjp(fwd, bwd)
     return bank
@@ -175,15 +193,33 @@ _ONLINE = _make_credit_rule(3)
 _CURRENT = _make_credit_rule(2)
 
 
-def bank(theta, X, Y, rule="online", frozen=False):
-    """Public features (T, U, 24) whose theta-gradient follows `rule`."""
+def bank(theta, X, Y, rule="online", frozen=False, beta=None):
+    """Public features (T, U, 24) whose theta-gradient follows `rule`.
+    beta (U,): optional fixed clock multipliers (None = the original clock)."""
     if rule == "full":
-        return _features_full(theta, X, Y, frozen)
+        return _features_full(theta, X, Y, frozen, beta)
     if rule == "online":
-        return _ONLINE(theta, X, Y, frozen)
+        return _ONLINE(theta, X, Y, frozen, beta)
     if rule == "current":
-        return _CURRENT(theta, X, Y, frozen)
+        return _CURRENT(theta, X, Y, frozen, beta)
     raise ValueError(f"rule must be one of {RULES}")
+
+
+def parse_clock_scale(spec, lines):
+    """'1/2' -> every line 1/2; '1,1/2,1/4,1/8' -> line u gets entry u mod 4
+    (interleaved, so every group spans the equally spaced initial angles).
+    Returns a tuple of `lines` floats in (0, 1], or None for spec None."""
+    if spec is None:
+        return None
+    from fractions import Fraction
+    vals = [Fraction(v.strip()) for v in str(spec).split(",") if v.strip()]
+    if not vals or lines % len(vals):
+        raise ValueError(f"clock scale {spec!r}: need 1 value or a number of values "
+                         f"dividing lines={lines}")
+    if any(not (0 < v <= 1) for v in vals):
+        raise ValueError(f"clock scale {spec!r}: every beta must lie in (0, 1] "
+                         "(c = beta c_original stays inside the validated c <= 1)")
+    return tuple(float(vals[u % len(vals)]) for u in range(lines))
 
 
 # -- sensory maps ----------------------------------------------------------------

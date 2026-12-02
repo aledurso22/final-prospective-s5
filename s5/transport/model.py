@@ -37,12 +37,17 @@ class TransportClassifier(nn.Module):
     input_map: str = "unit_circle"
     #: disc map only: the fixed per-line training-split scale (tuple of U floats)
     disc_scale: tuple = None
+    #: optional FIXED per-line clock multipliers beta_u in (0, 1] (tuple of U
+    #: floats): c = beta c_original. Not a parameter; None = the original clock.
+    clock_scale: tuple = None
 
     def setup(self):
         if self.rule not in TL.RULES:
             raise ValueError(f"rule must be one of {TL.RULES}")
         if self.readout not in ("per_step", "pooled_features"):
             raise ValueError(f"unknown readout {self.readout!r}")
+        if self.clock_scale is not None and len(self.clock_scale) != self.lines:
+            raise ValueError("clock_scale needs one beta per line")
         self.steering = self.param(
             "steering", lambda k, s: TL.init_theta(k, s[0]), (self.lines,))
         self.readout_norm = layer_norm()
@@ -59,7 +64,8 @@ class TransportClassifier(nn.Module):
     def encode(self, x):
         X, Y = TL.project(x, self.projection(x.dtype), self.input_map, self.disc_scale)
         theta = self.steering.astype(x.dtype)
-        feat = TL.bank(theta, X, Y, rule=self.rule)          # (T, U, 24)
+        beta = None if self.clock_scale is None else jnp.asarray(self.clock_scale, x.dtype)
+        feat = TL.bank(theta, X, Y, rule=self.rule, beta=beta)   # (T, U, 24)
         return feat.reshape(x.shape[0], self.lines * TL.FEATURES)
 
     def __call__(self, x, integration_timesteps=None, lengths=None):
@@ -162,11 +168,13 @@ def streaming_grad(params, x, y, cfg, P, objective="per_step", label_smoothing=0
     ac, as_ = jnp.cos(phi), jnp.sin(phi)
     PX, PY = TL.payload(X), TL.payload(Y)
     zeros_hp = jax.tree_util.tree_map(jnp.zeros_like, hp)
+    beta = cfg.get("clock_scale")
+    beta = None if beta is None else jnp.asarray(beta, x.dtype)
 
     def tick(carry, inp):
         field, lx, ly, acc = carry
         xx, yy, px, py = inp
-        field, f, r = TL.step(field, TL.clock(theta, xx, yy), ac, as_, px, py, lx, ly, 3)
+        field, f, r = TL.step(field, TL.clock(theta, xx, yy, beta=beta), ac, as_, px, py, lx, ly, 3)
         R, Rw = f.reshape(-1), r.reshape(U, TL.FEATURES)
 
         def loss_t(hp_, R_):

@@ -68,7 +68,8 @@ def transport_grads(model, params, x, y, masks, label_smoothing):
         raise ValueError("streaming transport = rule online, per_step readout")
     P = TM.make_projection(model.input_map, model.projection_seed, model.lines,
                            model.n_in, x.dtype)
-    cfg = dict(input_map=model.input_map, disc_scale=model.disc_scale)
+    cfg = dict(input_map=model.input_map, disc_scale=model.disc_scale,
+               clock_scale=model.clock_scale)
     one = lambda xs, ys, m: TM.streaming_grad(params, xs, ys, cfg, P, "per_step",
                                               label_smoothing, m, return_logits=True)
     l, g, lg = jax.vmap(one)(x, y, masks)

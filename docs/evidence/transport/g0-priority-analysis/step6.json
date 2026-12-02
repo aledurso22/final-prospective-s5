@@ -1,0 +1,22 @@
+{
+ "transport-online-U20-disc": {
+  "flops": 28377772.0,
+  "transcendentals": 165864.0,
+  "bytes": 53631312.0
+ },
+ "tss-rtrl-P177": {
+  "flops": 14411684.0,
+  "transcendentals": 59549.0,
+  "bytes": 40486888.0
+ },
+ "alpha_p_s5-spatial-L2": {
+  "flops": 13577650.0,
+  "transcendentals": 67307.0,
+  "bytes": 43797180.0
+ },
+ "alpha_p_s5-full-L2": {
+  "flops": 1511455616.0,
+  "transcendentals": 2760427.0,
+  "bytes": 723651008.0
+ }
+}

@@ -26,7 +26,7 @@ export CUDA_VISIBLE_DEVICES="$GPU" JAX_PLATFORMS=cuda SC_CACHE="$DISJOINT"
 echo "gate -> $ROOT (GPU $GPU)"
 study_step "$ROOT" dataset "$PY" -m experiments.transport.check_dataset --cache_root "$CACHE_ROOT"
 study_step "$ROOT" gpu "$PY" -c 'import jax; d=jax.devices(); print(d); assert jax.default_backend()=="gpu"'
-TESTS_EXACT="tests/test_online_gradients.py tests/test_transport_core.py tests/test_structured.py tests/test_streaming_training.py"
+TESTS_EXACT="tests/test_online_gradients.py tests/test_transport_core.py tests/test_transport_clock_scale.py tests/test_structured.py tests/test_streaming_training.py"
 TESTS_RUN="tests/test_online_training.py tests/test_online_hybrid.py tests/test_transport_training.py"
 study_step "$ROOT" pytest-x64 env JAX_ENABLE_X64=1 "$PY" -m pytest -q -p no:cacheprovider $TESTS_EXACT
 study_step "$ROOT" pytest-x32 env JAX_ENABLE_X64=0 "$PY" -m pytest -q -p no:cacheprovider $TESTS_EXACT $TESTS_RUN

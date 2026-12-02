@@ -282,3 +282,71 @@ Parameters are fixed within each batch of 32 sequences, and the update is applie
 | (transport U20 full BPTT, for reference) | 120.2 | 27 |
 
 **Recorded per run.** Training-only seconds (`train_s`) and end-to-end wall clock (`wall_since_start_s`, including setup, compilation, validation and checkpoints, summed over resumed processes). Also: process peak device memory before the first validation (training only) and after; the compiled step's temp memory; the executed per-sequence storage; validation accuracy per epoch; and update counts. `summarize` reports accuracy at equal updates, at equal training seconds and at equal end-to-end wall clock.
+
+**Results (seed 0, a122f38; analysis in `experiments/transport/g0_analysis/`, outputs in `docs/evidence/transport/g0-priority-analysis/`).** Best validation accuracy: αP full 0.948, αP spatial 0.936, TSS 0.927, transport 0.920.
+- *Transport underfits.* Eval-mode train accuracy is 0.918, the same as validation.
+- *Its memory horizon is fixed.* 90% of the impulse energy is gone by 16 frames on every line, at initialisation and after training. The 12 cells / Courant number 0.658 give an advection time of 18.2 frames. The steering angles moved (mean |Δθ| 0.75 rad), but with the median projected radius at 0.12 they can modulate the clock by only about ±6%.
+- *The readout ignores each line's orientation* 8θ + χ.
+- *Per-frame accuracy* peaks at 0.65 and is 0.24 at the final frame. TSS and αP reach ≥ 0.90.
+
+## 9. Fixed clock multipliers: group `g5-clock` (prepared, not run)
+
+**Question.** Do longer and heterogeneous memory timescales let the same learner close the gap? The definition (`s5/transport/line.py`, runner `--clock_scale`, arm grammar `transport:online:20:beta=<b>[,<b>...]`) is:
+
+c_new = β_u · c_original, with β_u a FIXED per-line constant in (0, 1].
+
+- The steering derivatives scale with it: d → β d and dd → β dd, since β does not depend on θ.
+- Every other clock coefficient (A, C, s_a, s_c, w_a, w_c and their derivatives) is the same function of the scaled (c, d, dd).
+- So h, l and w remain the exact θ-derivatives and dR/dθ = b w holds unchanged. Equivalently, the normaliser 1.52 becomes 1.52/β.
+
+**Kept unchanged:** the prospective writer, the angular representation, the three-register exact online rule and its streaming engine, the parameter count (50,974), the per-sequence storage (800 reals, no time-indexed state) and the protocol. β is a constant like the projection P; it is recorded in `config.json` (`clock_scale`, and `arm_definition.clock_scale.beta`).
+
+**Arms.** All four use otherwise identical flags; the control is the completed g0 `transport-online-U20-disc` (β = 1):
+
+| arm | β | advection 12/c̄ (frames) |
+|---|---|---|
+| `transport-online-U20-disc-b1_2` | 1/2 on all 20 lines | 36.5 |
+| `transport-online-U20-disc-b1_4` | 1/4 | 73 |
+| `transport-online-U20-disc-b1_8` | 1/8 | 146 |
+| `transport-online-U20-disc-b1-1_2-1_4-1_8` | 1, 1/2, 1/4, 1/8, interleaved (line u gets entry u mod 4; five lines each, each group spanning the equally spaced initial angles) | 18 / 36 / 73 / 146 |
+
+**Pre-training validation** (CPU; `experiments/transport/clock_scale_check.py`, `docs/evidence/transport/cpu/clock_scale_check_x64.json` / `_x32.json`; tests `tests/test_transport_clock_scale.py`, now in the gate):
+
+| β | 1 | 1/2 | 1/4 | 1/8 |
+|---|---|---|---|---|
+| max spectral radius of the frozen-clock line map, over the reachable input disc | 0.815 | 0.917 | 0.961 | 0.981 |
+| max over k ≤ 161 of ‖M^k‖₂, h block (amplification) | 1.000 | 1.000 | 1.000 | 1.000 |
+| DC gain, every cell (attenuation of slow input) | 1 (±6e-15) | 1 | 1 | 1 |
+| cell-11 impulse: centroid / width (frames) | 17.2 / 2.4 | 35.4 / 5.6 | 71.6 / 12.0 | 144.3 / 24.7 |
+| width in cells (numerical dispersion) | 1.58 | 1.85 | 1.97 | 2.03 |
+| reflection at the outflow boundary (energy fraction) | 6e-6 | 7e-6 | 1.4e-5 | 1.9e-5 |
+| step response: cell 11 reaches 50% after (frames) | 17 | 35 | 71 | 143 |
+| amplitude at 4 Hz, cell 0 / cell 11 | 0.996 / 0.990 | 0.989 / 0.911 | 0.939 / 0.394 | 0.617 / 0.002 |
+| amplitude at 16 Hz, cell 0 / cell 11 | 0.918 / 0.676 | 0.643 / 0.009 | 0.316 / 0.000 | 0.153 / 0.000 |
+| real validation data, impulse lag 90% / 99% (frames, median line) | 16 / 19 | 32 / 39 | 64 / 80 | 104 / 119 |
+| frame-0 impulse energy left at the final frame (/ peak) | 4e-78 | 2e-25 | 6e-9 | 3.5e-2 |
+| feature RMS, cell 11 / cell 0 | 0.93 | 0.86 | 0.68 | 0.21 |
+| float32 vs float64 features (relative) | 1.4e-7 | 1.5e-7 | 1.9e-7 | 2.3e-7 |
+| online and streaming vs BPTT, float64, U20, real batch | ≤ 2e-16 | ≤ 2e-16 | ≤ 2e-16 | ≤ 2e-16 |
+| online vs BPTT, float32 (steering) | 3.8e-5 | 3.2e-5 | 1.8e-5 | 1.9e-5 |
+
+What these numbers show:
+- **Stable, no amplification, no attenuation of slow input.** The stable linear filter has unit DC gain in every cell, and its numerical dispersion stays near 2 cells at the last cell.
+- **The cost of slower writing is low-pass filtering.** At β = 1/8, cell 0 passes 4 Hz at 0.62 and cell 11 only content below about 1 Hz. Fast detail must come from fast lines, which is why the mixed arm keeps five β = 1 lines.
+- **Cells fill later.** At β = 1/8, cell 11 is filled only after about 113 frames (1%) to 143 frames (50%), and its RMS is 0.21 of cell 0's.
+
+The control path (β unset) reproduces a122f38 bit for bit: validation accuracy and cross-entropy, logits, and the streaming loss and gradients of the completed control checkpoint. The C++ oracle parity (17 tests) is unchanged.
+
+**Local CPU smoke** (real cache, 3 updates per epoch; not a result). All four arms pass `smoke_check`: N/2N/3N updates, finite metrics, changing parameters, checkpoints, and resume identical to the uninterrupted run (difference 0).
+
+**Execution.** `bash slurm/submit_group.sh <sha> g5-clock` chains gate → smoke (`g5-clock`) → profile (`g5-clock`) → train (`g5-clock`, seed 0) on pgi15-gpu13, each stage `afterok` on the previous one.
+
+**Measurements after training.** `python -m experiments.transport.analyze_runs --cache <cache> --out <json> <g0 group dir> <g5 group dir>` reports, per arm:
+- best and re-evaluated validation accuracy;
+- eval-mode train accuracy;
+- per-frame and running-mean validation accuracy, final-frame accuracy (retention) and the peak frame;
+- validation accuracy at matched updates;
+- training seconds per epoch, compiled temp memory and peak memory;
+- for transport arms: β, θ (init / best / last), |Δθ| per β group, the Courant number and impulse horizons with the learned angles, and ablations (θ back to its initial value; each β group's features zeroed).
+
+On the completed g0 group it reproduces the numbers above (`docs/evidence/transport/g0-priority-analysis/analyze_runs_g0.json`).

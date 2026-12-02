@@ -240,6 +240,10 @@ PRIORITY = {
     "transport-online-U20": ("transport", dict(learning="online", lines=20, input_map="disc"), (0, 0, 0)),
     "tss-rtrl-P177": ("tss", dict(learning="rtrl", cells=177), (0, 0, 0)),
     "alpha_p_s5-spatial-L2": ("alpha_p_s5", dict(learning="spatial"), (64, 64, 2)),
+    # g5-clock: the same transport learner with fixed clock multipliers beta
+    **{f"transport-online-U20-b{s.replace('/', '_').replace(',', '-')}":
+       ("transport", dict(learning="online", lines=20, input_map="disc", clock_scale=s), (0, 0, 0))
+       for s in ("1/2", "1/4", "1/8", "1,1/2,1/4,1/8")},
 }
 
 
@@ -306,6 +310,19 @@ def training_section(cache, B=8, T=161):
     return rows
 
 
+def clock_scale_section(cache, B=8):
+    """g5-clock: exact online and streaming against BPTT (two-register program),
+    production size (U = 20) on a real batch, for every clock-multiplier spec."""
+    if not cache:
+        return dict(skipped="needs --cache")
+    from experiments.transport import clock_scale_check as CS
+    xv, yv, scale = CS._data(cache, B)
+    rows = [CS.gradient_section(xv, yv, scale, s, B) for s in CS.SPECS]
+    for r in rows:
+        print("clock_scale", json.dumps(r), flush=True)
+    return rows
+
+
 def validate(args):
     out = dict(precision="float64" if X64 else "float32", backend=jax.default_backend(),
                jax=jax.__version__, tolerance=TOL,
@@ -318,6 +335,7 @@ def validate(args):
     if args.cache:
         out["real_batch"] = real_section(args.cache)
     out["training"] = training_section(args.cache)
+    out["clock_scale"] = clock_scale_section(args.cache)
     fails = [r for r in out["classifier"] if r["online_vs_full_all"] > TOL]
     fails += [r for r in out["streaming"] if r["grad_rel_err"] > TOL]
     if "real_batch" in out and out["real_batch"]["online_vs_full_all"] > TOL:
@@ -330,6 +348,10 @@ def validate(args):
     for r in out["training"]:
         if max(r["loss_rel"], r["grad_rel"], r["logits_rel"], r["update_loss_rel"]) > ttol \
                 or r["update_rel"] > utol:
+            fails.append(r)
+    for r in out["clock_scale"] if isinstance(out["clock_scale"], list) else []:
+        if max(r["online_vs_bptt_all"], r["online_vs_bptt_steering"]) > TOL \
+                or max(r["streaming_vs_bptt_all"], r["streaming_vs_online_all"]) > ttol:
             fails.append(r)
     for k, r in (out["maps"] if isinstance(out["maps"], dict) else {}).items():
         if isinstance(r, dict) and r.get("online_vs_full_all", 0) > TOL:

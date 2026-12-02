@@ -14,11 +14,11 @@
 # runner's own training step of each g0-priority arm (the executed streaming /
 # reverse implementation, 50 timed steps, XLA temp memory, process peak), then
 # the engine micro-benchmarks and the MFCC input statistics.
-#   sbatch slurm/profile.sbatch <full sha>
+#   sbatch slurm/profile.sbatch <full sha> [group, default g0-priority]
 # Refuses to run without a PASS gate at this commit.
 REPO="${REPO:-/Local/durso/final-prospective-s5-transport}"
 source "$REPO/slurm/job_env.sh"
 STUDY_RUNS="${STUDY_RUNS:-/Users/durso/s5-runs/transport-study}"
 source slurm/find_gate.sh
 read -r -a G <<< "$(slurm_gpus)"
-GPU="${G[0]}" bash bin/run_experiments/study_profile.sh
+GPU="${G[0]}" PROFILE_GROUP="${2:-}" bash bin/run_experiments/study_profile.sh

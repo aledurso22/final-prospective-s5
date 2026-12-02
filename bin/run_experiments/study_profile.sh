@@ -20,6 +20,10 @@ study_metadata "$ROOT" "resource profiling, GPU $GPU"
 export CUDA_VISIBLE_DEVICES="$GPU" JAX_PLATFORMS=cuda JAX_ENABLE_X64=0
 echo "profile -> $ROOT (GPU $GPU)"
 mkdir -p "$ROOT/executed"
+if [[ -n "${PROFILE_GROUP:-}" ]]; then
+  PROFILE_ARMS="$(group_arms "$PROFILE_GROUP")"
+  [[ -n "$PROFILE_ARMS" ]] || { echo "FAIL: unknown group $PROFILE_GROUP" >&2; exit 1; }
+fi
 for spec in ${PROFILE_ARMS:-$PRIORITY_ARMS}; do
   name="$("$PY" -m experiments.transport.arms name "$spec")"
   mapfile -t flags < <("$PY" -m experiments.transport.arms flags "$spec")

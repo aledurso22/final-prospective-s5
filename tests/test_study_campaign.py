@@ -17,7 +17,7 @@ from tests import synthetic_sc10_cache as SYN
 
 ROOT = Path(__file__).resolve().parents[1]
 GROUPS = ("g0-priority", "g1-pilot-shallow", "g2-pilot-s5", "g3-shallow-controls",
-          "g4-matched-reference")
+          "g4-matched-reference", "g5-clock")
 
 
 def _group(name):
@@ -140,3 +140,56 @@ def test_submit_chain_is_strictly_sequential(tmp_path):
     assert jobs[4][-4:-1] == [sha, "g0-priority", "0"]
     for s in scripts:
         assert "#SBATCH --nodelist=pgi15-gpu13" in (ROOT / "slurm" / s).read_text()
+
+
+def test_clock_group_is_the_priority_transport_with_fixed_clock_multipliers():
+    """g5-clock: identical flags to the g0 transport arm plus --clock_scale only."""
+    arms = _group("g5-clock")
+    assert arms == ["transport:online:20:beta=1/2", "transport:online:20:beta=1/4",
+                    "transport:online:20:beta=1/8", "transport:online:20:beta=1,1/2,1/4,1/8"]
+    base = AR.parse("transport:online:20")["flags"]
+    names = []
+    for a, spec in zip(arms, ("1/2", "1/4", "1/8", "1,1/2,1/4,1/8")):
+        p = AR.parse(a)
+        i = p["flags"].index("--clock_scale")
+        assert p["flags"][i + 1] == spec
+        assert p["flags"][:i] + p["flags"][i + 2:] == base
+        names.append(p["name"])
+    assert names == ["transport-online-U20-disc-b1_2", "transport-online-U20-disc-b1_4",
+                     "transport-online-U20-disc-b1_8", "transport-online-U20-disc-b1-1_2-1_4-1_8"]
+    assert AR.parse("transport:online:20")["name"] == "transport-online-U20-disc"   # the control
+    for bad in ("transport:online:20:beta=2", "transport:online:20:beta=0",
+                "transport:online:20:beta=1,1/2,1/4"):
+        with pytest.raises(ValueError):
+            AR.parse(bad)
+
+
+def test_submit_group_is_strictly_sequential(tmp_path):
+    """gate -> smoke(group) -> profile(group) -> train(group), each afterok on the
+    previous one, every job on pgi15-gpu13 (sbatch intercepted; never Slurm)."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "sbatch").write_text('#!/bin/bash\nn=$(( $(cat "$CAPTURE/n" 2>/dev/null || echo 0) + 1 ))\n'
+                                 'echo $n > "$CAPTURE/n"\nprintf "%s\\n" "$@" > "$CAPTURE/args$n"\necho $((100+n))\n')
+    (fake / "sbatch").chmod(0o755)
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True,
+                         text=True).stdout.strip()
+    env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "CAPTURE": str(tmp_path),
+           "STUDY_RUNS": str(tmp_path / "runs")}
+    r = subprocess.run(["bash", "slurm/submit_group.sh", sha, "g5-clock"], cwd=ROOT,
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+    jobs = [(tmp_path / f"args{i}").read_text().split("\n") for i in range(1, 5)]
+    scripts = [next(a for a in j if a.endswith(".sbatch")).rsplit("/", 1)[1] for j in jobs]
+    assert scripts == ["gate.sbatch", "smoke.sbatch", "profile.sbatch", "train.sbatch"]
+    assert not any(a.startswith("--dependency") for a in jobs[0])
+    for i in range(1, 4):
+        assert f"--dependency=afterok:{100 + i}" in jobs[i], jobs[i]
+        assert "--kill-on-invalid-dep=yes" in jobs[i]
+    assert jobs[1][-3:-1] == [sha, "g5-clock"] and jobs[2][-3:-1] == [sha, "g5-clock"]
+    assert jobs[3][-4:-1] == [sha, "g5-clock", "0"]
+    for s in scripts:
+        assert "#SBATCH --nodelist=pgi15-gpu13" in (ROOT / "slurm" / s).read_text()
+    bad = subprocess.run(["bash", "slurm/submit_group.sh", sha, "g9-none"], cwd=ROOT,
+                         capture_output=True, text=True, env=env)
+    assert bad.returncode != 0 and "unknown group" in bad.stderr
