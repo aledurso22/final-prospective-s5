@@ -10,6 +10,12 @@ split, causal LayerNorm, per_step objective):
 
 S5 shapes: width/state 64 (paper Table 2); depth from @L<n>, else --n_layers.
 
+Gradient implementation (`--grad_impl`): the rules with a validated streaming
+engine TRAIN with it - transport online, tss rtrl, native/alpha-P S5 spatial
+(s5/streaming_training.py; no time-indexed tape). Every other rule (BPTT
+`full`, transport `current`, tss `spatial`, `structured`) trains in reverse
+mode, unchanged.
+
     python -m experiments.transport.arms flags SPEC [--n_layers 2]   one flag per line
     python -m experiments.transport.arms name  SPEC [--n_layers 2]
     python -m experiments.transport.arms check SPEC...               exit 1 on a bad spec
@@ -23,13 +29,17 @@ COMMON = ["--objective", "per_step", "--norm", "layer", "--final_norm", "layer",
           "--expect_split_scheme", "speaker_disjoint"]
 
 
+STREAMING = ["--grad_impl", "streaming"]
+
+
 def parse(spec, n_layers=2, width=64):
     m = re.fullmatch(r"(native_s5|alpha_p_s5):(full|spatial)(?:@L([1-9]\d*))?", spec)
     if m:
         L = int(m.group(3) or n_layers)
         return dict(name=f"{m.group(1)}-{m.group(2)}-L{L}",
                     flags=["--arm", m.group(1), "--learning", m.group(2), "--d_model", str(width),
-                           "--ssm_size", str(width), "--n_layers", str(L)] + COMMON)
+                           "--ssm_size", str(width), "--n_layers", str(L)] + COMMON
+                    + (STREAMING if m.group(2) == "spatial" else []))
     if spec == "native_s5:structured":
         return dict(name="native_s5-structured-L1",
                     flags=["--arm", "native_s5", "--learning", "structured", "--d_model", str(width),
@@ -39,11 +49,13 @@ def parse(spec, n_layers=2, width=64):
         imap = m.group(3) or "disc"
         return dict(name=f"transport-{m.group(1)}-U{m.group(2)}-{imap}",
                     flags=["--arm", "transport", "--learning", m.group(1), "--lines", m.group(2),
-                           "--input_map", imap] + COMMON)
+                           "--input_map", imap] + COMMON
+                    + (STREAMING if m.group(1) == "online" else []))
     m = re.fullmatch(r"tss:(rtrl|spatial):([1-9]\d*)", spec)
     if m:
         return dict(name=f"tss-{m.group(1)}-P{m.group(2)}",
-                    flags=["--arm", "tss", "--learning", m.group(1), "--cells", m.group(2)] + COMMON)
+                    flags=["--arm", "tss", "--learning", m.group(1), "--cells", m.group(2)] + COMMON
+                    + (STREAMING if m.group(1) == "rtrl" else []))
     raise ValueError(f"bad arm spec {spec!r}; see experiments/transport/arms.py")
 
 

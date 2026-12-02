@@ -50,8 +50,11 @@ def stream(problem, post, rec, x, y):
     problem: dict with
       coef(rec) -> (A (P,), B_bar (P, n));  pole_keys; input_key
       pre(x_t) -> (z_t (n,), aux);  post_loss(post, s_re, s_im, z, aux, y, T) -> scalar
-    Returns (loss, grad_rec, grad_post).
+      optional aux_out=True: post_loss returns (scalar, out) and the per-frame
+      `out` (e.g. logits) is summed over the sequence (a fixed-size accumulator)
+    Returns (loss, grad_rec, grad_post), plus the summed `out` with aux_out.
     """
+    aux_out = problem.get("aux_out", False)
     coef, pole_keys, input_key = problem["coef"], problem["pole_keys"], problem["input_key"]
     A, Bbar = coef(rec)
     dA, dB = {}, {}
@@ -70,8 +73,13 @@ def stream(problem, post, rec, x, y):
         sig = {k: A * sig[k] + dA[k] * s + dB[k] @ z for k in pole_keys}
         q = A[:, None] * q + z[None, :]
         s = A * s + Bbar @ z
-        l, (gp, gr, gi) = jax.value_and_grad(problem["post_loss"], argnums=(0, 1, 2))(
+        l, (gp, gr, gi) = jax.value_and_grad(problem["post_loss"], argnums=(0, 1, 2),
+                                             has_aux=aux_out)(
             post, s.real, s.imag, z.real, aux, y, T)
+        if aux_out:
+            l, out = l
+        else:
+            out = jnp.zeros((), l.dtype)
         g = {k: acc["rec"][k] + (gr * sig[k].real + gi * sig[k].imag).reshape(rec[k].shape)
              for k in pole_keys}
         bq = b[:, None] * q
@@ -79,17 +87,21 @@ def stream(problem, post, rec, x, y):
             [gr[:, None] * bq.real + gi[:, None] * bq.imag,
              -gr[:, None] * bq.imag + gi[:, None] * bq.real], -1)
         g[input_key] = g_in
-        acc = dict(loss=acc["loss"] + l, rec=g,
+        acc = dict(loss=acc["loss"] + l, rec=g, out=acc["out"] + out,
                    post=jax.tree_util.tree_map(jnp.add, acc["post"], gp))
         return (s, q, sig, acc), None
 
     zero = lambda t: jax.tree_util.tree_map(jnp.zeros_like, t)
-    acc0 = dict(loss=jnp.zeros((), Bbar.real.dtype),
+    out0 = (jnp.zeros((), Bbar.real.dtype) if not aux_out else
+            jnp.zeros(problem["aux_shape"], Bbar.real.dtype))
+    acc0 = dict(loss=jnp.zeros((), Bbar.real.dtype), out=out0,
                 rec={k: jnp.zeros_like(rec[k]) for k in (*pole_keys, input_key)},
                 post=zero(post))
     carry0 = (jnp.zeros((P,), cdt), jnp.zeros((P, n), cdt),
               {k: jnp.zeros((P,), cdt) for k in pole_keys}, acc0)
     (_, _, _, acc), _ = jax.lax.scan(tick, carry0, x)
+    if aux_out:
+        return acc["loss"], acc["rec"], acc["post"], acc["out"]
     return acc["loss"], acc["rec"], acc["post"]
 
 
@@ -111,14 +123,19 @@ def _dense(v, p):
     return v @ p["kernel"] + p["bias"]
 
 
-def readout_logits(p, f):
+def readout_logits(p, f, mask=None):
+    """mask: the per-SEQUENCE dropout multiplier (mlp_hidden,), already scaled by
+    1/keep (flax Dropout with broadcast_dims=[0]: one mask for every frame)."""
     z = _dense(_ln(f, p["readout_norm"]), p["readout_proj"])
-    return _dense(jax.nn.gelu(_dense(z, p["mlp_in"]), approximate=True), p["mlp_out"])
+    a = jax.nn.gelu(_dense(z, p["mlp_in"]), approximate=True)
+    if mask is not None:
+        a = a * mask
+    return _dense(a, p["mlp_out"])
 
 
 def _ce(logits, y, smoothing=0.1):
     C = logits.shape[-1]
-    target = optax.smooth_labels(jax.nn.one_hot(y, C), smoothing)
+    target = optax.smooth_labels(jax.nn.one_hot(y, C, dtype=logits.dtype), smoothing)
     return optax.softmax_cross_entropy(logits, target)
 
 
@@ -127,16 +144,21 @@ READOUT = ("readout_norm", "readout_proj", "mlp_in", "mlp_out")
 
 # -- adapters ----------------------------------------------------------------------
 
-def tss_problem():
+def tss_problem(mask=None, smoothing=0.1, with_logits=False, n_classes=10):
+    """mask: per-sequence dropout multiplier of the readout (None = no dropout);
+    with_logits: also return the per-sequence SUM of the frame logits."""
     from s5.tss import model as TM
 
     def post_loss(post, s_re, s_im, z, aux, y, T):
         f = jnp.stack([s_re, s_im], -1).reshape(-1)
-        return _ce(readout_logits(post, f), y) / T
+        logits = readout_logits(post, f, mask)
+        loss = _ce(logits, y, smoothing) / T
+        return (loss, logits) if with_logits else loss
 
     return dict(coef=lambda r: TM.coefficients(r["log_tau"], r["omega"], r["W"]),
                 pole_keys=("log_tau", "omega"), input_key="W",
-                pre=lambda xt: (xt, None), post_loss=post_loss)
+                pre=lambda xt: (xt, None), post_loss=post_loss,
+                aux_out=with_logits, aux_shape=(n_classes,))
 
 
 def tss_split(params):

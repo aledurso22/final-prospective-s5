@@ -130,7 +130,7 @@ def _mlp(hp, z, mask=None):
 
 
 def streaming_grad(params, x, y, cfg, P, objective="per_step", label_smoothing=0.1,
-                   dropout_mask=None):
+                   dropout_mask=None, return_logits=False):
     """Loss and exact gradient of ONE sequence in a single forward sweep.
 
     Nothing indexed by time is stored: the carry is the line state (h, l, w,
@@ -140,7 +140,10 @@ def streaming_grad(params, x, y, cfg, P, objective="per_step", label_smoothing=0
     proj(LayerNorm(R_t)), whose cotangent is known only at the end, so an
     exact stream would need a (64 x U) accumulator; that objective uses the
     (equally exact) custom-VJP rule instead.
-    Returns (loss, grads) with the parameter tree of TransportClassifier.
+    Returns (loss, grads) with the parameter tree of TransportClassifier, plus
+    the per-sequence SUM of the frame logits (a (C,) accumulator) when
+    return_logits. dropout_mask: the per-sequence multiplier (mlp_hidden,),
+    already scaled by 1/keep (flax Dropout, broadcast over frames).
     """
     if objective != "per_step":
         raise NotImplementedError("streaming_grad implements the per_step objective")
@@ -150,7 +153,8 @@ def streaming_grad(params, x, y, cfg, P, objective="per_step", label_smoothing=0
                       cfg.get("disc_scale"))
     T, U = X.shape
     C = hp["mlp_out"]["bias"].shape[0]
-    target = (1 - label_smoothing) * jax.nn.one_hot(y, C) + label_smoothing / C
+    target = ((1 - label_smoothing) * jax.nn.one_hot(y, C, dtype=x.dtype)
+              + label_smoothing / C).astype(x.dtype)
     chi = jnp.arctan2(Y[0], X[0])
     phi = TL.WIND * theta + chi
     ac, as_ = jnp.cos(phi), jnp.sin(phi)
@@ -165,14 +169,19 @@ def streaming_grad(params, x, y, cfg, P, objective="per_step", label_smoothing=0
 
         def loss_t(hp_, R_):
             logits = _mlp(hp_, _head(hp_, R_), dropout_mask)
-            return -jnp.sum(target * jax.nn.log_softmax(logits)) / T
-        l, (ghp, gR) = jax.value_and_grad(loss_t, argnums=(0, 1))(hp, R)
+            return -jnp.sum(target * jax.nn.log_softmax(logits)) / T, logits
+        (l, logits), (ghp, gR) = jax.value_and_grad(loss_t, argnums=(0, 1),
+                                                    has_aux=True)(hp, R)
         gth = jnp.einsum("uj,uj->u", gR.reshape(U, TL.FEATURES), Rw)
         acc = dict(loss=acc["loss"] + l, hp=jax.tree_util.tree_map(jnp.add, acc["hp"], ghp),
-                   theta=acc["theta"] + gth)
+                   theta=acc["theta"] + gth, logits=acc["logits"] + logits)
         return (field, px, py, acc), None
 
-    acc0 = dict(loss=jnp.zeros((), x.dtype), hp=zeros_hp, theta=jnp.zeros_like(theta))
+    acc0 = dict(loss=jnp.zeros((), x.dtype), hp=zeros_hp, theta=jnp.zeros_like(theta),
+                logits=jnp.zeros((C,), x.dtype))
     field0 = jnp.zeros((U, TL.NC, 3), x.dtype)
     (_, _, _, acc), _ = jax.lax.scan(tick, (field0, PX[0], PY[0], acc0), (X, Y, PX, PY))
-    return acc["loss"], dict(acc["hp"], steering=acc["theta"])
+    grads = dict(acc["hp"], steering=acc["theta"])
+    if return_logits:
+        return acc["loss"], grads, acc["logits"]
+    return acc["loss"], grads

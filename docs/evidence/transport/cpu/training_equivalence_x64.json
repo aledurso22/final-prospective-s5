@@ -1,0 +1,43 @@
+{
+ "precision": "float64",
+ "backend": "cpu",
+ "note": "laptop CPU, random input (real MFCC: the cluster gate)",
+ "training": [
+  {
+   "arm": "transport-online-U20",
+   "B": 8,
+   "T": 161,
+   "real_data": false,
+   "loss_rel": 0.0,
+   "grad_rel": 3.981949732958693e-16,
+   "logits_rel": 3.7534567673598266e-16,
+   "update_loss_rel": 3.458814398097683e-16,
+   "update_rel": 3.910550613442567e-14,
+   "grad_norm": 1.5025079567581574
+  },
+  {
+   "arm": "tss-rtrl-P177",
+   "B": 8,
+   "T": 161,
+   "real_data": false,
+   "loss_rel": 1.6881087969243614e-16,
+   "grad_rel": 6.745154873319882e-16,
+   "logits_rel": 4.4774526683092e-16,
+   "update_loss_rel": 5.05878761148712e-16,
+   "update_rel": 1.1119632498091666e-14,
+   "grad_norm": 1.4806128922027246
+  },
+  {
+   "arm": "alpha_p_s5-spatial-L2",
+   "B": 8,
+   "T": 161,
+   "real_data": false,
+   "loss_rel": 0.0,
+   "grad_rel": 3.478907863389795e-16,
+   "logits_rel": 4.027115855248397e-16,
+   "update_loss_rel": 5.128676186527328e-16,
+   "update_rel": 2.580231062792151e-14,
+   "grad_norm": 1.4555453985103246
+  }
+ ]
+}

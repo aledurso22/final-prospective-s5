@@ -52,6 +52,8 @@ from s5.physical_coefficients import SYMMETRIC_REFERENCE, coefficient_table
 from s5.rawat_model import BatchRawatClassifier, parameter_report
 from s5.rawat_s5 import (ARMS, RESPONSE_PARAM_NAMES, RHO_ONLY_PARAM_NAME,
                          T_ONLY_PARAM_NAME, init_substrate_ssm)
+from s5 import streaming_training as ST
+from s5.rawat_model import RawatClassifier
 from s5.response_projection import ALL_RESPONSE_LEAF_NAMES
 from s5.response_projection import \
     project_response_leaves as shared_project_response_leaves
@@ -131,15 +133,18 @@ PUBLISHED_OBJECTIVE = {"full": "pooled_features", "spatial": "per_step"}
 def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
                 objective="pooled_features", norm="batch", final_norm="default",
                 lines=None, projection_seed=0, cells=None, input_map="unit_circle",
-                disc_scale=None):
+                disc_scale=None, batched=True):
+    """batched=False returns the single-sequence module with the SAME parameter
+    tree (the streaming gradients differentiate one sequence at a time)."""
     if arm in TSS_ARMS:
         if learning not in TSS_RULES:
             raise ValueError(f"tss learning must be one of {TSS_RULES}")
         if norm != "layer" or final_norm != "layer" or not cells:
             raise ValueError("tss uses the LayerNorm readout and needs --cells")
         readout = "pooled_features" if objective == "pooled_features" else "per_step"
-        return TSSM.BatchTSSClassifier(cells=cells, rule=learning, readout=readout,
-                                       training=training, d_output=D_OUTPUT)
+        cls = TSSM.BatchTSSClassifier if batched else TSSM.TSSClassifier
+        return cls(cells=cells, rule=learning, readout=readout,
+                   training=training, d_output=D_OUTPUT)
     if learning == "structured":
         if arm not in STRUCTURED_ARMS or n_layers != 1:
             raise ValueError("structured = native_s5 with n_layers 1 (fixed input projection)")
@@ -156,12 +161,13 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
         if not lines:
             raise ValueError("transport needs --lines")
         readout = "pooled_features" if objective == "pooled_features" else "per_step"
-        return TM.BatchTransportClassifier(lines=lines, rule=learning, readout=readout,
-                                           training=training, d_output=D_OUTPUT,
-                                           projection_seed=projection_seed,
-                                           input_map=input_map,
-                                           disc_scale=None if disc_scale is None
-                                           else tuple(float(v) for v in disc_scale))
+        cls = TM.BatchTransportClassifier if batched else TM.TransportClassifier
+        return cls(lines=lines, rule=learning, readout=readout,
+                   training=training, d_output=D_OUTPUT,
+                   projection_seed=projection_seed,
+                   input_map=input_map,
+                   disc_scale=None if disc_scale is None
+                   else tuple(float(v) for v in disc_scale))
     if learning in ("online", "current"):
         raise ValueError(f"learning {learning!r} is defined for the transport arm only")
     if learning not in LEARNING_RULES:
@@ -177,10 +183,11 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
     ssm = init_substrate_ssm(arm, physical=SYMMETRIC_REFERENCE,
                              **ssm_kwargs(d_model, ssm_size), **extra)
     readout = "pooled_features" if objective == "pooled_features" else "per_step"
-    return BatchRawatClassifier(ssm=ssm, d_model=d_model, n_layers=n_layers,
-                                d_output=D_OUTPUT, training=training,
-                                batchnorm=(norm == "batch"), readout=readout,
-                                final_norm=final_norm)
+    cls = BatchRawatClassifier if batched else RawatClassifier
+    return cls(ssm=ssm, d_model=d_model, n_layers=n_layers,
+               d_output=D_OUTPUT, training=training,
+               batchnorm=(norm == "batch"), readout=readout,
+               final_norm=final_norm)
 
 
 def objective_loss(logits, y, objective, label_smoothing):
@@ -502,16 +509,78 @@ def model_options(args):
     return opts
 
 
+def apply_update(state, grads):
+    """The optimizer update shared by EVERY gradient implementation: optax chain
+    (global-norm clipping, AdamW groups), then the declared projections."""
+    state = state.apply_gradients(grads=grads)
+    return state.replace(params=TSSM.clip_log_tau(project_response_leaves(state.params)))
+
+
+def streaming_train_step(state, x, y, rng, grads_of, hidden, rate, label_smoothing):
+    """One batch: fixed parameters, per-sequence streaming gradients (no
+    time-indexed tape), batch mean, then the shared optimizer update."""
+    masks = ST.dropout_masks(rng, x.shape[0], hidden, rate, x.dtype)
+    loss, grads, pooled = grads_of(state.params, x, y, masks, label_smoothing)
+    state = apply_update(state, grads)
+    acc = jnp.mean(jnp.argmax(pooled, -1) == y)
+    return state, loss, acc, optax.global_norm(grads)
+
+
+def streaming_supported(args):
+    """None if `--grad_impl streaming` is available for these flags, else why not."""
+    family = args.arm if args.arm in ST.STREAMING_RULES else None
+    if family is None or args.learning not in ST.STREAMING_RULES[family]:
+        return (f"no streaming implementation for arm {args.arm!r} with rule "
+                f"{args.learning!r} (available: {ST.STREAMING_RULES})")
+    if args.objective != "per_step":
+        return "streaming implements the per_step objective only"
+    if args.norm != "layer" or args.final_norm != "layer":
+        return "streaming needs the causal LayerNorm blocks and readout"
+    return None
+
+
 def make_step(args, model):
-    """The one update used everywhere: full, spatial or hybrid."""
+    """The one update used everywhere, as a jitted f(state, x, y, rng):
+    reverse mode (full, spatial surrogate, custom VJP), hybrid, or streaming."""
+    if getattr(args, "grad_impl", "reverse") == "streaming":
+        single = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers,
+                             training=True, batched=False, **model_options(args))
+        grads_of = ST.grad_fn(args.arm, single)
+        return jax.jit(partial(streaming_train_step, grads_of=grads_of,
+                               hidden=single.mlp_hidden, rate=single.mlp_dropout,
+                               label_smoothing=args.label_smoothing))
     if args.learning != "hybrid":
-        return lambda state, x, y, rng: train_step(
-            state, x, y, rng, model, args.label_smoothing, args.objective)
+        return jax.jit(lambda state, x, y, rng: train_step(
+            state, x, y, rng, model, args.label_smoothing, args.objective))
     spatial = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers,
                           training=True, **dict(model_options(args), learning="spatial"))
-    return lambda state, x, y, rng: hybrid_train_step(
+    return jax.jit(lambda state, x, y, rng: hybrid_train_step(
         state, x, y, rng, model, spatial, args.label_smoothing, args.objective,
-        args.exact_groups)
+        args.exact_groups))
+
+
+def canonical_state(state):
+    """A non-weak int32 step counter, so the ahead-of-time compiled step accepts
+    fresh, updated and restored states alike."""
+    return state.replace(step=jnp.asarray(int(state.step), jnp.int32))
+
+
+def compile_step(step, state, x, y, rng):
+    """Compile the EXECUTED training step ahead of time and record its XLA
+    memory plan; the returned executable is the one training runs."""
+    t0 = time.time()
+    compiled = step.lower(state, x, y, rng).compile()
+    info = dict(compile_s=time.time() - t0)
+    try:
+        ma = compiled.memory_analysis()
+        info.update(temp_bytes=int(ma.temp_size_in_bytes),
+                    argument_bytes=int(ma.argument_size_in_bytes),
+                    output_bytes=int(ma.output_size_in_bytes),
+                    alias_bytes=int(ma.alias_size_in_bytes),
+                    generated_code_bytes=int(ma.generated_code_size_in_bytes))
+    except Exception as e:                       # backend without the analysis
+        info["memory_analysis_error"] = repr(e)
+    return compiled, info
 
 
 def init_everything(args, steps_per_epoch):
@@ -534,6 +603,43 @@ def init_everything(args, steps_per_epoch):
     state = TrainState.create(apply_fn=model.apply, params=params, tx=tx,
                               batch_stats=variables.get("batch_stats"))
     return model, eval_model, state, groups
+
+
+GRAD_IMPL_NOTE = {
+    "streaming": "streaming: one forward sweep per sequence, per-frame loss "
+                 "differentiated and accumulated at once; no time-indexed gradient "
+                 "or activation tape (s5/streaming_training.py)",
+    "reverse": "reverse mode over the whole sequence (BPTT, the spatial "
+               "stop-gradient surrogate, or the custom VJP of the rule)",
+}
+
+
+def executed_storage(args):
+    """Persistent per-sequence storage of the algorithm the training loop runs."""
+    if args.grad_impl == "streaming":
+        single = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers,
+                             training=True, batched=False, **model_options(args))
+        return dict(ST.persistent_scalars(args.arm, single, SC.N_MFCC),
+                    implementation="streaming")
+    T = SC.N_FRAMES
+    if args.arm in TRANSPORT_ARMS:
+        c = TM.storage_scalars(args.lines, args.learning, T, SC.N_MFCC)
+        tape = (c["reverse_tape"] if args.learning == "full"
+                else 24 * args.lines * T)       # custom VJP keeps b*w of every frame
+        return dict(recurrent=c["forward_registers"] + c["payload_and_orientation"],
+                    credit=0, time_indexed=tape, implementation="reverse",
+                    note="custom VJP / BPTT: a per-frame buffer is kept for the "
+                         "backward contraction")
+    if args.arm in TSS_ARMS:
+        return dict(recurrent=2 * args.cells, credit=0, time_indexed=2 * args.cells * T,
+                    implementation="reverse",
+                    note="reverse mode keeps the state of every frame (lower bound)")
+    per_layer = (args.ssm_size + (args.d_model if args.arm == "alpha_p_s5" else 0))
+    return dict(recurrent=per_layer * args.n_layers, credit=0,
+                time_indexed=per_layer * args.n_layers * T, implementation="reverse",
+                note="reverse mode keeps at least the state (and delayed input) of "
+                     "every frame and layer; the compiled step's temp memory is the "
+                     "measured figure")
 
 
 def arm_state_counts(args):
@@ -635,6 +741,13 @@ def main(argv=None):
                          "causal over time, 'layer' is")
     ap.add_argument("--final_norm", default="default", choices=["default", "layer"],
                     help="'layer' = the official code's final LayerNorm")
+    ap.add_argument("--grad_impl", default="reverse", choices=["reverse", "streaming"],
+                    help="reverse (default; every earlier run): the gradient by reverse "
+                         "mode over the sequence. streaming: the validated per-frame "
+                         "streaming engine (transport online, tss rtrl, native/alpha-P "
+                         "S5 spatial; per_step, LayerNorm)")
+    ap.add_argument("--timing_steps", type=int, default=2,
+                    help="integration mode: timed steady-state steps")
     ap.add_argument("--expect_split_scheme", default=None,
                     choices=list(SC.SPLIT_SCHEMES),
                     help="refuse a cache whose manifest records another split")
@@ -666,6 +779,9 @@ def main(argv=None):
         args.objective = PUBLISHED_OBJECTIVE[args.learning]
     if args.learning != "hybrid" and args.exact_groups != "none":
         ap.error("--exact_groups is only meaningful with --learning hybrid")
+    if args.grad_impl == "streaming" and streaming_supported(args):
+        ap.error(streaming_supported(args))
+    process_start = time.time()
 
     backend = require_gpu(args.allow_cpu)
     jax.config.update("jax_default_matmul_precision", args.matmul_precision)
@@ -716,6 +832,7 @@ def main(argv=None):
             n_params = dict(n_params, fixed_input_projection=fixed,
                             trainable=n_params["total"] - fixed)
     counts = arm_state_counts(args)
+    storage = executed_storage(args)
 
     run_dir = args.run_dir or make_run_dir(args.outdir, tag=args.arm)
     os.makedirs(run_dir, exist_ok=True)
@@ -737,6 +854,9 @@ def main(argv=None):
                                         "transport_full.cpp sha256 e376a932")
     meta_extra = dict(arm=args.arm, arm_definition=arm_definition,
                       backend=backend, params=n_params, state_counts=counts,
+                      grad_impl=args.grad_impl,
+                      gradient_implementation=GRAD_IMPL_NOTE[args.grad_impl],
+                      executed_storage=storage,
                       optimizer_groups=groups,
                       steps_per_epoch=steps_per_epoch,
                       learning=args.learning, objective=args.objective,
@@ -789,27 +909,43 @@ def main(argv=None):
         print(f"[*] resumed from epoch {start_epoch} (best acc "
               f"{best['accuracy']:.4f} at epoch {best['epoch']})")
 
+    # the executed step, compiled ahead of time on the real batch shape; its XLA
+    # memory plan is recorded and the SAME executable is what trains
+    state = canonical_state(state)
+    idx0 = onp.sort(next(iter(SC.epoch_batches(Xtr.shape[0], args.batch, args.seed, 0))))
+    xb0 = jnp.asarray(onp.asarray(Xtr[idx0]))
+    yb0 = jnp.asarray(Ytr[idx0])
+    step, compiled_info = compile_step(step, state, xb0, yb0, rng)
+    print(f"[*] grad_impl={args.grad_impl} compiled step: {compiled_info}")
+    if args.mode == "train":
+        append_metrics(run_dir, dict(mode="startup", arm=args.arm, grad_impl=args.grad_impl,
+                                     compiled_step=compiled_info,
+                                     executed_storage=storage,
+                                     setup_s=time.time() - process_start,
+                                     process_start_unix=process_start,
+                                     start_epoch=start_epoch))
+
     if args.mode == "integration":
         t0 = time.time()
-        idx = next(iter(SC.epoch_batches(Xtr.shape[0], args.batch,
-                                         args.seed, 0)))
-        xb = jnp.asarray(onp.asarray(Xtr[onp.sort(idx)]))
-        yb = jnp.asarray(Ytr[onp.sort(idx)])
-        state, loss, acc, gn = step(state, xb, yb, rng)
+        state, loss, acc, gn = step(state, xb0, yb0, rng)
         loss.block_until_ready()
-        compile_s = time.time() - t0
+        first_s = time.time() - t0
         t1 = time.time()
-        for _ in range(2):
-            state, loss, acc, gn = step(state, xb, yb, rng)
+        n_timed = max(1, args.timing_steps)
+        for _ in range(n_timed):
+            state, loss, acc, gn = step(state, xb0, yb0, rng)
         loss.block_until_ready()
-        steady = (time.time() - t1) / 2
+        steady = (time.time() - t1) / n_timed
         rec = dict(mode="integration", arm=args.arm, loss=float(loss),
                    acc=float(acc), grad_norm=float(gn),
-                   compile_plus_first_step_s=compile_s,
-                   steady_state_step_s=steady,
+                   grad_impl=args.grad_impl, compiled_step=compiled_info,
+                   compile_s=compiled_info["compile_s"], first_step_s=first_s,
+                   compile_plus_first_step_s=compiled_info["compile_s"] + first_s,
+                   steady_state_step_s=steady, timed_steps=n_timed,
                    throughput_seq_per_s=args.batch / steady,
                    peak_memory_bytes=peak_memory_bytes(),
-                   params=n_params, state_counts=counts, backend=backend)
+                   params=n_params, state_counts=counts,
+                   executed_storage=storage, backend=backend)
         append_metrics(run_dir, rec)
         print(f"[RESULT] {json.dumps(rec)}")
         return rec
@@ -828,6 +964,7 @@ def main(argv=None):
             state, loss, acc, gn = step(state, xb, yb, sub)
             tot_loss += float(loss); tot_acc += float(acc); nb += 1
         train_s = time.time() - t0          # synchronised by float(loss) above
+        peak_train = peak_memory_bytes()    # process peak before this validation
         val = evaluate_split(state.params, state.batch_stats, eval_model,
                              Xva, Yva, args.batch, args.objective)
         improved = val["accuracy"] > best["accuracy"]
@@ -843,7 +980,11 @@ def main(argv=None):
                    val_cross_entropy=val["cross_entropy"],
                    grad_norm=float(gn), epoch_s=time.time() - t0, train_s=train_s,
                    updates=int(state.step),
+                   peak_memory_before_val_bytes=peak_train,
                    peak_memory_bytes=peak_memory_bytes(),
+                   grad_impl=args.grad_impl,
+                   process_start_unix=process_start,
+                   wall_since_start_s=time.time() - process_start,
                    best_val_accuracy=best["accuracy"],
                    since_improved=since_improved)
         append_metrics(run_dir, rec)

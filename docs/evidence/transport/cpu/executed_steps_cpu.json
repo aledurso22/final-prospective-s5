@@ -1,0 +1,116 @@
+{
+ "note": "CPU (laptop, Apple silicon), JAX 0.11.1 float32, synthetic cache with the real shapes (batch 32, T=161, 20 MFCC); the runner's own ahead-of-time compiled training step (--mode integration --timing_steps 5), i.e. the implementation training executes. Not GPU numbers.",
+ "rows": {
+  "alpha_p_s5-full-L2": {
+   "learning": "full",
+   "grad_impl": "reverse",
+   "compiled_step": {
+    "compile_s": 0.6066570281982422,
+    "temp_bytes": 76803840,
+    "argument_bytes": 1013772,
+    "output_bytes": 602256,
+    "alias_bytes": 0,
+    "generated_code_bytes": 0
+   },
+   "steady_state_step_s": 0.008441972732543945,
+   "timed_steps": 5,
+   "executed_storage": {
+    "recurrent": 256,
+    "credit": 0,
+    "time_indexed": 41216,
+    "implementation": "reverse",
+    "note": "reverse mode keeps at least the state (and delayed input) of every frame and layer; the compiled step's temp memory is the measured figure"
+   },
+   "params": 50122
+  },
+  "alpha_p_s5-spatial-L2": {
+   "learning": "spatial",
+   "grad_impl": "streaming",
+   "compiled_step": {
+    "compile_s": 0.43054819107055664,
+    "temp_bytes": 7961696,
+    "argument_bytes": 1013772,
+    "output_bytes": 602256,
+    "alias_bytes": 0,
+    "generated_code_bytes": 0
+   },
+   "steady_state_step_s": 0.049594974517822264,
+   "timed_steps": 5,
+   "executed_storage": {
+    "recurrent": 256,
+    "credit": 0,
+    "total": 256,
+    "time_indexed": 0,
+    "note": "spatial-only: state (and alpha-P delayed input) per layer; no eligibility, no tape",
+    "implementation": "streaming"
+   },
+   "params": 50122
+  },
+  "transport-full-U20-disc": {
+   "learning": "full",
+   "grad_impl": "reverse",
+   "compiled_step": {
+    "compile_s": 0.3314480781555176,
+    "temp_bytes": 126073352,
+    "argument_bytes": 1024004,
+    "output_bytes": 612000,
+    "alias_bytes": 0,
+    "generated_code_bytes": 0
+   },
+   "steady_state_step_s": 0.027218008041381837,
+   "timed_steps": 5,
+   "executed_storage": {
+    "recurrent": 560,
+    "credit": 0,
+    "time_indexed": 77760,
+    "implementation": "reverse",
+    "note": "custom VJP / BPTT: a per-frame buffer is kept for the backward contraction"
+   },
+   "params": 50974
+  },
+  "transport-online-U20-disc": {
+   "learning": "online",
+   "grad_impl": "streaming",
+   "compiled_step": {
+    "compile_s": 0.2660810947418213,
+    "temp_bytes": 9283320,
+    "argument_bytes": 1024004,
+    "output_bytes": 612000,
+    "alias_bytes": 0,
+    "generated_code_bytes": 0
+   },
+   "steady_state_step_s": 0.031012439727783205,
+   "timed_steps": 5,
+   "executed_storage": {
+    "recurrent": 560,
+    "credit": 240,
+    "total": 800,
+    "time_indexed": 0,
+    "implementation": "streaming"
+   },
+   "params": 50974
+  },
+  "tss-rtrl-P177": {
+   "learning": "rtrl",
+   "grad_impl": "streaming",
+   "compiled_step": {
+    "compile_s": 0.2268962860107422,
+    "temp_bytes": 8755120,
+    "argument_bytes": 1013180,
+    "output_bytes": 601224,
+    "alias_bytes": 0,
+    "generated_code_bytes": 0
+   },
+   "steady_state_step_s": 0.03636302947998047,
+   "timed_steps": 5,
+   "executed_storage": {
+    "recurrent": 354,
+    "credit": 7788,
+    "total": 8142,
+    "time_indexed": 0,
+    "implementation": "streaming"
+   },
+   "params": 50072
+  }
+ }
+}

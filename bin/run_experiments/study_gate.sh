@@ -6,7 +6,11 @@
 #   gpu                JAX sees a CUDA device
 #   pytest-x64/-x32    exactness suites ON THE GPU: transport, TSS + structured
 #                      S5 engine, S5 RTRL/forward-mode, training/runner paths
-#   s5-gradcheck-x64/-x32, transport-validate-x64/-x32   measured errors (JSON)
+#                      incl. the STREAMING training implementations vs the
+#                      existing reverse mode (gradients, dropout, full update)
+#   s5-gradcheck-x64/-x32, transport-validate-x64/-x32   measured errors (JSON);
+#                      validate includes the priority arms at production size
+#                      on a real batch (section "training")
 #   integration-<arm>  two real updates on the speaker-disjoint cache, every arm
 # The C++ oracle parity (transport, TSS) runs only where the archive sources are
 # (laptop); its results are committed in docs/evidence/transport/cpu/.
@@ -22,7 +26,7 @@ export CUDA_VISIBLE_DEVICES="$GPU" JAX_PLATFORMS=cuda SC_CACHE="$DISJOINT"
 echo "gate -> $ROOT (GPU $GPU)"
 study_step "$ROOT" dataset "$PY" -m experiments.transport.check_dataset --cache_root "$CACHE_ROOT"
 study_step "$ROOT" gpu "$PY" -c 'import jax; d=jax.devices(); print(d); assert jax.default_backend()=="gpu"'
-TESTS_EXACT="tests/test_online_gradients.py tests/test_transport_core.py tests/test_structured.py"
+TESTS_EXACT="tests/test_online_gradients.py tests/test_transport_core.py tests/test_structured.py tests/test_streaming_training.py"
 TESTS_RUN="tests/test_online_training.py tests/test_online_hybrid.py tests/test_transport_training.py"
 study_step "$ROOT" pytest-x64 env JAX_ENABLE_X64=1 "$PY" -m pytest -q -p no:cacheprovider $TESTS_EXACT
 study_step "$ROOT" pytest-x32 env JAX_ENABLE_X64=0 "$PY" -m pytest -q -p no:cacheprovider $TESTS_EXACT $TESTS_RUN

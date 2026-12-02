@@ -60,7 +60,8 @@ therefore remain separate arms on one engine.
 
 - TSS here uses **ideal synchronized teaching**: the readout cotangent is exact at every frame. The paper's **finite, continuously evolving prospective teaching** (Eq. 17 error neurons with their own time constant, as in `Codex/2026-11-02/.../prospective_rtrl_experiment`) is **not** implemented.
 - Every arm uses **fixed-parameter gradient accumulation**: parameters are frozen within each sequence and the update is applied after each batch of 32 complete sequences. The TSS paper and the reaching study update parameters during the sequence. These results say nothing about that regime, and no equivalence is claimed.
-- In this regime the exact online rules (transport `online`, TSS `rtrl`, S5 `structured`) produce *the same gradient* as BPTT of the same model. Training therefore runs the cheaper reverse-mode / custom-VJP implementation of that gradient. The streaming implementations, whose equality is verified, are measured separately for resources.
+- In this regime the exact online rules (transport `online`, TSS `rtrl`, S5 `structured`) produce *the same gradient* as BPTT of the same model.
+- **What training executes (`--grad_impl`, recorded in every run's config and metrics; §8).** Transport `online`, TSS `rtrl` and native/αP S5 `spatial` TRAIN with the streaming engines (`--grad_impl streaming`, set by the arm grammar): one forward sweep per sequence, with the per-frame loss differentiated and accumulated at once, and no time-indexed gradient or activation tape. Every other rule trains in reverse mode, unchanged: BPTT `full`, transport `current` (custom VJP), TSS `spatial`, and `structured` (BPTT with a frozen input map).
 
 ## 3. Sensory map, clock and launch angle (`docs/evidence/transport/cpu/inputs.json`)
 
@@ -162,6 +163,7 @@ The full suite also passes in a fresh minimal venv containing only the pinned pa
    - a slowed transport clock;
    - learned projections and stacked transport layers.
 4. The pilot uses one seed, which is feasibility, not a conclusion.
+5. The streaming rules run a sequential loop over the 161 frames. Their GPU speed is unmeasured until the profile job runs; on CPU they are 4-6x slower per step than reverse mode (§8).
 
 ## 7. Batch jobs (pgi15-gpu9)
 
@@ -176,9 +178,55 @@ allocates (`CUDA_VISIBLE_DEVICES`), one per arm.
 | correctness gate | `sbatch slurm/gate.sbatch <sha>` | 1 GPU, 8 h |
 | profiling (needs PASS gate) | `sbatch slurm/profile.sbatch <sha>` | 4 GPUs held, 4 h |
 | one group (needs PASS gate) | `sbatch slurm/train.sbatch <sha> <group> [seed]` | 4 GPUs, 24 h |
-| whole chain | `bash slurm/submit_campaign.sh <sha>` | setup → gate → profile → g1 → g2 → g3 → g4 |
+| whole chain | `bash slurm/submit_campaign.sh <sha>` | setup → gate → profile → g0-priority (g1–g4 retained, not submitted) |
 
 Resubmitting a training job for a group whose directory exists resumes it: every
 unfinished arm continues from its `last` checkpoint, and arms that already
 completed are not restarted. A group directory started at another commit is
 refused. Job logs: `/Users/durso/s5-runs/transport-study/slurm/<job-name>-<jobid>.out`.
+
+## 8. First campaign: `g0-priority` (streaming training)
+
+Four arms on four GPUs, approximately matched parameters, seed 0:
+
+| Arm | Params | Training implementation | Persistent reals / sequence (recurrent / credit / time-indexed) |
+|---|---|---|---|
+| transport U20 online, disc | 50,974 | streaming exact online (h, l, w registers) | 560 / 240 / 0 |
+| TSS P177 rtrl | 50,072 | streaming forward RTRL (structured sensitivities), ideal synchronized teaching | 354 / 7,788 / 0 |
+| αP-S5 64/64/2 spatial | 50,122 | streaming spatial-only (TBPTT(1)), per frame | 256 / 0 / 0 |
+| αP-S5 64/64/2 full | 50,122 | reverse-mode BPTT, unchanged | 256 / 0 / ≥ 41,216 (lower bound; the compiled step's temp memory is the measured figure) |
+
+**Protocol, identical for all four:**
+- at most 300 epochs, patience 20;
+- batch 32 (961 updates per epoch);
+- AdamW 1e-3 with cosine to 1e-6, weight decay 1e-4 (θ, log τ and ω exempt), global-norm clipping 1.0;
+- label smoothing 0.1, per-frame objective;
+- causal LayerNorm, speaker-disjoint split, test split never opened.
+
+Parameters are fixed within each batch of 32 sequences, and the update is applied afterwards through one shared function (`apply_update`).
+
+**Implementation** (`s5/streaming_training.py`, `experiments/gp/rawat_benchmark.py`):
+- **Dropout.** The readout's dropout uses one mask per sequence, broadcast over frames as in the flax modules, drawn explicitly with the same distribution.
+- **αP spatial.** Each frame's loss is differentiated through that frame's computation only: all layers, the current input taps, and the coefficients read from the model's own SSM modules (pole clipping, α gain, two-tap law). The previous state and the delayed input tap are constants. The coefficient gradients are pulled back to Λ, B, C, D and log Δ once per batch.
+- **Ahead-of-time compilation.** The training step is compiled ahead of time on the real batch shape. Its XLA memory plan is recorded (`startup` record in metrics.jsonl), and that executable is what trains.
+
+**Validation** (`tests/test_streaming_training.py`; `probe validate`, section `training`). Streaming is compared against the existing reverse-mode implementations with the same dropout masks:
+
+| Check | float64 | float32 |
+|---|---|---|
+| Gradients, every parameter (small models, T = 1 and 30, exact-zero first frame) | ≤ 1e-14 | ≤ 3e-3 tolerance |
+| Gradients, production size (U20, P177, αP 64/64/2; B = 8, T = 161; random input on CPU, real MFCC in the gate) | ≤ 7e-16 | ≤ 3.3e-7 |
+| One complete optimizer update vs the existing `train_step` (clipping active and inactive, AdamW groups, TSS pole clipping) | ≤ 4e-14 (norm-relative) | ≤ 5.3e-5 |
+| Compiled temp memory, T 40 → 320 | streaming grows ≤ 2.5 input-sizes (copies of the input sequence); reverse grows ≥ 10 | |
+
+**CPU cost of the executed training step** (`docs/evidence/transport/cpu/executed_steps_cpu.json`; laptop CPU, batch 32, T = 161; not GPU numbers):
+
+| Arm | Temp memory (MiB) | Step time (ms) |
+|---|---|---|
+| transport U20 online, streaming | 8.9 | 31 |
+| TSS P177 rtrl, streaming | 8.3 | 36 |
+| αP spatial, streaming | 7.6 | 50 |
+| αP full, BPTT | 73.2 | 8 |
+| (transport U20 full BPTT, for reference) | 120.2 | 27 |
+
+**Recorded per run.** Training-only seconds (`train_s`) and end-to-end wall clock (`wall_since_start_s`, including setup, compilation, validation and checkpoints, summed over resumed processes). Also: process peak device memory before the first validation (training only) and after; the compiled step's temp memory; the executed per-sequence storage; validation accuracy per epoch; and update counts. `summarize` reports accuracy at equal updates, at equal training seconds and at equal end-to-end wall clock.

@@ -16,7 +16,8 @@ from experiments.transport import summarize as SUM
 from tests import synthetic_sc10_cache as SYN
 
 ROOT = Path(__file__).resolve().parents[1]
-GROUPS = ("g1-pilot-shallow", "g2-pilot-s5", "g3-shallow-controls", "g4-matched-reference")
+GROUPS = ("g0-priority", "g1-pilot-shallow", "g2-pilot-s5", "g3-shallow-controls",
+          "g4-matched-reference")
 
 
 def _group(name):
@@ -50,6 +51,25 @@ def test_group_presets_are_valid_and_cover_the_campaign():
                  "tss:spatial:109", "native_s5:full", "native_s5:spatial", "native_s5:structured",
                  "alpha_p_s5:full", "alpha_p_s5:spatial"):
         assert must in seen, must
+
+
+def test_priority_group_and_its_gradient_implementations():
+    """g0: transport U20 online, TSS P177 rtrl, alpha-P 64/64/2 spatial and full.
+    The three online rules train with the streaming engine; BPTT stays reverse."""
+    arms = _group("g0-priority")
+    assert arms == ["transport:online:20", "tss:rtrl:177", "alpha_p_s5:spatial",
+                    "alpha_p_s5:full"]
+    impl = {}
+    for a in arms:
+        f = AR.parse(a, n_layers=2)["flags"]
+        impl[a] = f[f.index("--grad_impl") + 1] if "--grad_impl" in f else "reverse"
+        if a.startswith("alpha_p_s5"):
+            assert f[f.index("--d_model") + 1] == "64" and f[f.index("--n_layers") + 1] == "2"
+    assert impl == {"transport:online:20": "streaming", "tss:rtrl:177": "streaming",
+                    "alpha_p_s5:spatial": "streaming", "alpha_p_s5:full": "reverse"}
+    for a in ("transport:full:12", "transport:current:12", "tss:spatial:109",
+              "native_s5:structured", "native_s5:full"):
+        assert "--grad_impl" not in AR.parse(a)["flags"], a
 
 
 def _clean_sha():

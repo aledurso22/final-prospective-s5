@@ -19,14 +19,20 @@ mkdir -p "$STUDY_TMP" "$STUDY_RUNS"
 export TMPDIR="$STUDY_TMP" JAX_COMPILATION_CACHE_DIR="$STUDY_TMP/jax-cache"
 
 # The campaign, in groups of at most four concurrent runs (one GPU each).
+# g0-priority is the first campaign (approximately matched ~50k parameters):
+# transport U20 exact online (streaming), TSS P177 forward RTRL (streaming),
+# Rawat alpha-P S5 64/64/2 spatial-only (streaming) and full BPTT (unchanged).
+# g1-g4 are retained for later consideration.
 group_arms() {   # group_arms NAME -> its arms (empty for an unknown name)
   case "$1" in
+    g0-priority)          echo "transport:online:20 tss:rtrl:177 alpha_p_s5:spatial alpha_p_s5:full";;
     g1-pilot-shallow)     echo "transport:online:12 transport:full:12 transport:current:12 tss:rtrl:109";;
     g2-pilot-s5)          echo "native_s5:full alpha_p_s5:full alpha_p_s5:spatial native_s5:spatial";;
     g3-shallow-controls)  echo "tss:spatial:109 native_s5:structured native_s5:full@L1 tss:rtrl:10";;
     g4-matched-reference) echo "transport:online:20 tss:rtrl:177 native_s5:spatial@L1 transport:online:12:unit_circle";;
   esac
 }
+PRIORITY_ARMS="$(group_arms g0-priority)"
 ALL_ARMS="$(group_arms g1-pilot-shallow) $(group_arms g2-pilot-s5) $(group_arms g3-shallow-controls) $(group_arms g4-matched-reference)"
 
 study_require_commit() {

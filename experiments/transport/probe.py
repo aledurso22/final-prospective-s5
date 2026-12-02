@@ -9,7 +9,10 @@ validate   records the measured errors (not pass/fail only), in the precision of
            TRANSPORT_REFERENCE_ROOT is set; exact online vs BPTT in the classifier
            for every objective and several bank sizes at T = 161; the streaming
            implementation; and, with --cache, a real speaker-disjoint training
-           batch (bounded registers, Courant range, online vs BPTT).
+           batch (bounded registers, Courant range, online vs BPTT); and the
+           TRAINING implementations of the priority arms at production size
+           (streaming vs the existing reverse mode: gradients with per-sequence
+           dropout masks, and one complete optimizer update through train_step).
            Exits non-zero if any exactness criterion fails.
 resources  per training step (batch 32, T = 161 unless stated): compiled
            temporary memory from XLA's memory analysis, synchronised step time,
@@ -232,6 +235,64 @@ def maps_section(cache):
     return out
 
 
+#: the priority group at production size (runner flags -> model)
+PRIORITY = {
+    "transport-online-U20": ("transport", dict(learning="online", lines=20, input_map="disc"), (0, 0, 0)),
+    "tss-rtrl-P177": ("tss", dict(learning="rtrl", cells=177), (0, 0, 0)),
+    "alpha_p_s5-spatial-L2": ("alpha_p_s5", dict(learning="spatial"), (64, 64, 2)),
+}
+
+
+def training_section(cache, B=8, T=161):
+    """Streaming training gradients (what `--grad_impl streaming` executes) vs
+    the existing reverse-mode implementations, production sizes, real batch."""
+    from argparse import Namespace
+
+    from flax import linen as nn
+
+    from s5 import streaming_training as ST
+    if cache:
+        x, y = _real(cache, B)
+    else:
+        x = jax.random.normal(jax.random.PRNGKey(3), (B, T, 20), DT)
+        y = jnp.arange(B) % 10
+    rows = []
+    for name, (arm, o, (d, P, L)) in PRIORITY.items():
+        o = dict(o)
+        if arm == "transport":
+            Pd = TM.make_projection("disc", 0, o["lines"], 20, jnp.float32)
+            o["disc_scale"] = [float(v) for v in TL.disc_scale(np.asarray(x, np.float32),
+                                                               np.asarray(Pd))]
+        kw = dict(objective="per_step", norm="layer", final_norm="layer", **o)
+        single = RB.build_model(arm, d, P, L, True, batched=False, **kw)
+        batched = RB.build_model(arm, d, P, L, True, batched=True, **kw)
+        p = single.init({"params": jax.random.PRNGKey(0), "dropout": jax.random.PRNGKey(1)},
+                        x[0], jnp.ones(x.shape[1]), None)["params"]
+        p = jax.tree_util.tree_map(lambda v: v.astype(DT) if v.dtype == jnp.float32 else v, p)
+        masks = ST.dropout_masks(jax.random.PRNGKey(5), B, 256, 0.1, DT)
+        l1, g1, lg1 = jax.jit(lambda p_: ST.grad_fn(arm, single)(p_, x, y, masks, 0.1))(p)
+        l2, g2, lg2 = jax.jit(lambda p_: ST.reference_grads(single, p_, x, y, masks, 0.1))(p)
+        args = Namespace(arm=arm, learning=o["learning"], lr=1e-3, lr_final=1e-6, epochs=300,
+                         weight_decay=1e-4, ssm_weight_decay=None, grad_clip=1.0)
+        tx, _, _ = RB.make_optimizer(args, 961)
+        st = RB.canonical_state(RB.TrainState.create(apply_fn=batched.apply, params=p, tx=tx))
+        m = masks[0]
+        with nn.intercept_methods(ST._mask_interceptor(m)):
+            ref, l_ref, _, gn_ref = RB.train_step.__wrapped__(
+                st, x, y, jax.random.PRNGKey(0), batched, 0.1, "per_step")
+        ls, gs, _ = ST.grad_fn(arm, single)(st.params, x, y, jnp.broadcast_to(m, (B, 256)), 0.1)
+        new = RB.apply_update(st, gs)
+        d_ref = jax.tree_util.tree_map(lambda a, b: a - b, ref.params, st.params)
+        d_new = jax.tree_util.tree_map(lambda a, b: a - b, new.params, st.params)
+        rows.append(dict(arm=name, B=B, T=int(x.shape[1]), real_data=bool(cache),
+                         loss_rel=abs(float(l1 - l2)) / abs(float(l2)),
+                         grad_rel=_rel(g1, g2), logits_rel=_rel(lg1, lg2),
+                         update_loss_rel=abs(float(ls - l_ref)) / abs(float(l_ref)),
+                         update_rel=_rel(d_new, d_ref), grad_norm=float(gn_ref)))
+        print("training", json.dumps(rows[-1]), flush=True)
+    return rows
+
+
 def validate(args):
     out = dict(precision="float64" if X64 else "float32", backend=jax.default_backend(),
                jax=jax.__version__, tolerance=TOL)
@@ -241,6 +302,7 @@ def validate(args):
     out["maps"] = maps_section(args.cache)
     if args.cache:
         out["real_batch"] = real_section(args.cache)
+    out["training"] = training_section(args.cache)
     fails = [r for r in out["classifier"] if r["online_vs_full_all"] > TOL]
     fails += [r for r in out["streaming"] if r["grad_rel_err"] > TOL]
     if "real_batch" in out and out["real_batch"]["online_vs_full_all"] > TOL:
@@ -248,6 +310,11 @@ def validate(args):
     stol = 1e-10 if X64 else 3e-3     # float32: stream vs parallel scan, see tests
     for r in out["structured"]:
         if max(v for k, v in r.items() if k.startswith("structured_vs")) > stol:
+            fails.append(r)
+    ttol, utol = (1e-10, 1e-7) if X64 else (3e-3, 2e-2)
+    for r in out["training"]:
+        if max(r["loss_rel"], r["grad_rel"], r["logits_rel"], r["update_loss_rel"]) > ttol \
+                or r["update_rel"] > utol:
             fails.append(r)
     for k, r in (out["maps"] if isinstance(out["maps"], dict) else {}).items():
         if isinstance(r, dict) and r.get("online_vs_full_all", 0) > TOL:
