@@ -36,10 +36,16 @@ echo "group $GROUP seed $SEED -> $ROOT"
 for i in "${!A[@]}"; do echo "  GPU ${G[$i]}: ${A[$i]}"; done
 [[ "${DRY_RUN:-0}" == 1 ]] && exit 0
 "$PY" -m experiments.s5_online.report check-gate "$GATE_ROOT" "$EXPECTED_COMMIT"
-if [[ " $ARMS" == *" raw:"* ]]; then   # raw-waveform arms need the gate's raw-audio section
+if [[ " $ARMS" == *" raw:alpha_p_s5:"* || " $ARMS" == *" raw:native_s5:"* ]]; then   # raw S5 arms: the gate's raw-audio (pilot) section
   for s in raw-dataset raw-pilot-check-x32 raw-pilot-check-x64; do
     [[ "$(cat "$GATE_ROOT/status/$s" 2>/dev/null)" == PASS ]] || {
       echo "FAIL: gate $GATE_ROOT has no PASS $s (submit the gate with GATE_RAW=1)" >&2; exit 1; }
+  done
+fi
+if [[ " $ARMS" == *" raw:tss:"* || " $ARMS" == *" raw:transport:"* ]]; then   # raw campaign checks
+  for s in raw-campaign-check-x32 raw-campaign-check-x64; do
+    [[ "$(cat "$GATE_ROOT/status/$s" 2>/dev/null)" == PASS ]] || {
+      echo "FAIL: gate $GATE_ROOT has no PASS $s (gate section rawcampaign)" >&2; exit 1; }
   done
 fi
 mkdir -p "$ROOT/logs" "$ROOT/status"

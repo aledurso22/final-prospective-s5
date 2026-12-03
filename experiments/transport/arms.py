@@ -18,6 +18,12 @@ split, causal LayerNorm, per_step objective):
         for BOTH rules. Gradient implementation: reverse mode (parallel scan;
         accelerated) unless :streaming (spatial per_step only: the genuinely
         streaming engine, profiled for its costs). Name raw-<family>-<rule>-L<n>-<obj>[-streaming].
+    raw:tss:<rtrl|spatial>:<cells>:<per_step|pooled>[:streaming]
+        TSS on the raw waveform (n_in = 1; 218 cells = the parameter-matched
+        48,922). Reverse mode (accelerated; rtrl = exact, spatial = the
+        one-frame truncation) unless :streaming: the genuinely online engine
+        (per_step: rtrl only, s5.structured.rtrl; pooled: rtrl and spatial,
+        s5.pooled_online). Name raw-tss-<rule>-P<cells>-<obj>[-streaming].
 
 S5 shapes: width/state 64 (paper Table 2); depth from @L<n>, else --n_layers.
 
@@ -60,6 +66,16 @@ def parse(spec, n_layers=2, width=64):
                     input="raw",
                     flags=["--arm", fam, "--learning", rule, "--d_model", str(width),
                            "--ssm_size", str(width), "--n_layers", str(L),
+                           "--objective", RAW_OBJECTIVE[obj]] + RAW_COMMON
+                    + (STREAMING if streaming else []))
+    m = re.fullmatch(r"raw:tss:(rtrl|spatial):([1-9]\d*):(per_step|pooled)(:streaming)?", spec)
+    if m:
+        rule, cells, obj, streaming = m.groups()
+        if streaming and obj == "per_step" and rule != "rtrl":
+            raise ValueError(f"{spec!r}: per_step streaming TSS is rtrl only")
+        return dict(name=f"raw-tss-{rule}-P{cells}-{obj}" + ("-streaming" if streaming else ""),
+                    input="raw",
+                    flags=["--arm", "tss", "--learning", rule, "--cells", cells,
                            "--objective", RAW_OBJECTIVE[obj]] + RAW_COMMON
                     + (STREAMING if streaming else []))
     m = re.fullmatch(r"(native_s5|alpha_p_s5):(full|spatial)(?:@L([1-9]\d*))?", spec)

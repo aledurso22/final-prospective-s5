@@ -75,7 +75,26 @@ def check_gate(root: Path, commit: str) -> str:
         raise SystemExit(f"REFUSING: gate {root} status is {status!r}")
     if f"commit={commit}\n" not in meta:
         raise SystemExit(f"REFUSING: gate {root} was run at another commit")
-    return f"gate {root}: PASS at {commit}"
+    # incremental gates (experiments/validation): a REUSED step must point at a
+    # step that PASSED when it actually ran, and must have been reused FOR this commit
+    reused = sorted((root / "validation" / "reused").glob("*.json")) \
+        if (root / "validation" / "reused").is_dir() else []
+    for m in reused:
+        try:
+            d = json.loads(m.read_text())
+            src_status = (Path(d["source_gate"]) / "status" / d["step"]).read_text().strip()
+            own_status = (root / "status" / d["step"]).read_text().strip()
+        except (OSError, ValueError, KeyError) as e:
+            raise SystemExit(f"REFUSING: gate {root}: unreadable reuse record {m.name} ({e})")
+        if d.get("commit") != commit:
+            raise SystemExit(f"REFUSING: gate {root}: step {d['step']} was reused for another commit")
+        if src_status != "PASS":
+            raise SystemExit(f"REFUSING: gate {root}: reused step {d['step']} is not a PASS "
+                             f"in its source gate {d['source_gate']} ({src_status!r})")
+        if own_status != "PASS":
+            raise SystemExit(f"REFUSING: gate {root}: step {d['step']} status is not PASS")
+    note = f" ({len(reused)} step(s) reused from earlier PASS gates)" if reused else ""
+    return f"gate {root}: PASS at {commit}{note}"
 
 
 def main(argv=None):

@@ -1,0 +1,185 @@
+{
+  "backend": "cpu",
+  "x64": true,
+  "tolerances": {
+    "equal": 1e-10,
+    "finite_differences": 1e-06,
+    "float32_vs_float64": 0.003
+  },
+  "test_array_absent": true,
+  "params": {
+    "counts": {
+      "tss/rtrl/pooled_features": 48922,
+      "tss/spatial/pooled_features": 48922,
+      "tss/rtrl/per_step": 48922
+    },
+    "ok": true
+  },
+  "gradients": {
+    "batch": {
+      "B": 2,
+      "T": 16000,
+      "train_indices": [
+        7070,
+        14811
+      ],
+      "precision": "float64"
+    },
+    "tss/rtrl/pooled_features": {
+      "loss": 2.3406563002494445,
+      "grad_norm": 1.225089915586234,
+      "reverse_s": 1.0187740325927734,
+      "parallel_vs_sequential": {
+        "rel": 2.5401729419791648e-14,
+        "rel_global": 6.961549089782068e-16
+      },
+      "stream_s": 1.174896240234375,
+      "stream_vs_reverse": {
+        "rel": 2.7981592563988526e-14,
+        "rel_global": 2.6183514664050494e-15
+      },
+      "float32_vs_float64_reverse": {
+        "rel": 8.824966840332835e-06,
+        "rel_global": 3.283170649897019e-07
+      },
+      "float32_vs_float64_stream": {
+        "rel": 1.1062360949874026e-05,
+        "rel_global": 1.2093641968931356e-06
+      },
+      "finite_differences": [
+        {
+          "fd": 0.05766633859316528,
+          "analytic": 0.05766633892272688,
+          "rel": 5.714973525083876e-09
+        },
+        {
+          "fd": 0.21648041026445242,
+          "analytic": 0.21648041012145092,
+          "rel": 6.605747811106725e-10
+        }
+      ]
+    },
+    "tss/spatial/pooled_features": {
+      "loss": 2.3406563002494445,
+      "grad_norm": 1.224811502700579,
+      "reverse_s": 0.3101668357849121,
+      "parallel_vs_sequential": {
+        "rel": 4.2366546376706806e-15,
+        "rel_global": 6.225761105557536e-16
+      },
+      "stream_s": 1.0960021018981934,
+      "stream_vs_reverse": {
+        "rel": 8.217351197096997e-15,
+        "rel_global": 2.5921097812746528e-15
+      },
+      "float32_vs_float64_reverse": {
+        "rel": 2.6533041103081514e-06,
+        "rel_global": 3.200192886979729e-07
+      },
+      "float32_vs_float64_stream": {
+        "rel": 4.178394033241893e-06,
+        "rel_global": 1.2078191419189655e-06
+      },
+      "differs_from_rtrl_rel_global": 0.8036391677761322
+    },
+    "tss/rtrl/per_step": {
+      "loss": 2.4312524875554296,
+      "grad_norm": 5.084441331161099,
+      "reverse_s": 0.6217498779296875,
+      "parallel_vs_sequential": {
+        "rel": 6.5254794440773426e-15,
+        "rel_global": 1.006672121616202e-15
+      },
+      "stream_s": 1.0650320053100586,
+      "stream_vs_reverse": {
+        "rel": 7.146701033704468e-15,
+        "rel_global": 3.4846681449753826e-15
+      },
+      "float32_vs_float64_reverse": {
+        "rel": 2.7324126290865463e-06,
+        "rel_global": 4.874167107512386e-07
+      },
+      "float32_vs_float64_stream": {
+        "rel": 4.285852153695176e-06,
+        "rel_global": 1.9467937351263036e-06
+      },
+      "finite_differences": [
+        {
+          "fd": 3.2167693893025984,
+          "analytic": 3.216769390691475,
+          "rel": 4.3176131099955627e-10
+        },
+        {
+          "fd": -0.5707029056001289,
+          "analytic": -0.5707029065906664,
+          "rel": 1.7356446207261803e-09
+        }
+      ]
+    },
+    "transport_input_note": "algorithm check only: disc map of the raw sample with a per-line scale from the first 256 training rows; not a training configuration",
+    "transport/online/pooled_features": {
+      "loss": 2.307246611860658,
+      "grad_norm": 1.0289775699125123,
+      "reverse_s": 0.4133627414703369,
+      "stream_s": 0.7836248874664307,
+      "stream_vs_reverse": {
+        "rel": 8.047832876996455e-15,
+        "rel_global": 2.1967677623003918e-15
+      },
+      "float32_vs_float64_stream": {
+        "rel": 3.587085198042857e-06,
+        "rel_global": 1.1934519351707958e-06
+      },
+      "float32_vs_float64_reverse": {
+        "rel": 1.9179165785519814e-06,
+        "rel_global": 2.3701288128477467e-07
+      },
+      "stream_vs_full_bptt": {
+        "rel": 2.1114705724338127e-12,
+        "rel_global": 2.7427236694872063e-15
+      }
+    },
+    "transport/current/pooled_features": {
+      "loss": 2.307246611860658,
+      "grad_norm": 1.0289773572001424,
+      "reverse_s": 0.26772189140319824,
+      "stream_s": 0.759958028793335,
+      "stream_vs_reverse": {
+        "rel": 8.047832876996455e-15,
+        "rel_global": 2.1967668071085824e-15
+      },
+      "float32_vs_float64_stream": {
+        "rel": 5.7035794654345426e-06,
+        "rel_global": 1.1934510311627811e-06
+      },
+      "float32_vs_float64_reverse": {
+        "rel": 9.234484975717301e-07,
+        "rel_global": 2.3701136479676713e-07
+      },
+      "steering_differs_from_exact_rel": 0.9371249148327471
+    },
+    "transport/full/pooled_features": {
+      "loss": 2.307246611860658,
+      "grad_norm": 1.0289775699125123,
+      "reverse_s": 0.5323450565338135,
+      "float32_vs_float64_reverse": {
+        "rel": 0.0020495134253484754,
+        "rel_global": 1.3723913769579257e-06
+      },
+      "finite_differences": [
+        {
+          "fd": -0.0154581647482388,
+          "analytic": -0.015458164717592097,
+          "rel": 1.982557728197254e-09
+        },
+        {
+          "fd": -0.014886386789925155,
+          "analytic": -0.014886386947434226,
+          "rel": 1.0580745503511702e-08
+        }
+      ]
+    }
+  },
+  "failures": [],
+  "passed": true
+}

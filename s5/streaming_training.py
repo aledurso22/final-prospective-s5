@@ -36,12 +36,20 @@ import jax.numpy as jnp
 import optax
 from flax import linen as nn
 
+from s5 import pooled_online as PO
 from s5.structured import rtrl as SR
 from s5.transport import model as TM
 
-#: (arm family, rule) pairs with a streaming training implementation
+#: (arm family, rule) pairs with a streaming training implementation, per objective
 STREAMING_RULES = {"transport": ("online",), "tss": ("rtrl",),
                    "native_s5": ("spatial",), "alpha_p_s5": ("spatial",)}
+#: pooled_features objective (s5.pooled_online): the exact rules and the
+#: truncated controls of the online families
+STREAMING_RULES_POOLED = {"transport": ("online", "current"), "tss": ("rtrl", "spatial")}
+
+
+def streaming_rules(objective):
+    return STREAMING_RULES_POOLED if objective == "pooled_features" else STREAMING_RULES
 S5_RESPONSES = {"native_s5": "one_tap", "alpha_p_s5": "alpha_p_two_tap"}
 
 
@@ -64,12 +72,19 @@ def dropout_masks(rng, batch, width, rate, dtype=jnp.float32):
 def transport_grads(model, params, x, y, masks, label_smoothing):
     """model: the single-sequence TransportClassifier. Returns
     (mean loss, mean grads, (B, C) frame-averaged logits)."""
-    if model.rule != "online" or model.readout != "per_step":
-        raise ValueError("streaming transport = rule online, per_step readout")
     P = TM.make_projection(model.input_map, model.projection_seed, model.lines,
                            model.n_in, x.dtype)
     cfg = dict(input_map=model.input_map, disc_scale=model.disc_scale,
                clock_scale=model.clock_scale)
+    if model.readout == "pooled_features":
+        if model.rule not in STREAMING_RULES_POOLED["transport"]:
+            raise ValueError("pooled streaming transport = rule online or current")
+        one = lambda xs, ys, m: PO.transport_pooled_grad(params, xs, ys, cfg, P, model.rule,
+                                                         label_smoothing, m)
+        l, g, lg = jax.vmap(one)(x, y, masks)
+        return l.mean(), _mean(g), lg
+    if model.rule != "online" or model.readout != "per_step":
+        raise ValueError("streaming transport = rule online, per_step readout")
     one = lambda xs, ys, m: TM.streaming_grad(params, xs, ys, cfg, P, "per_step",
                                               label_smoothing, m, return_logits=True)
     l, g, lg = jax.vmap(one)(x, y, masks)
@@ -79,10 +94,17 @@ def transport_grads(model, params, x, y, masks, label_smoothing):
 # -- TSS, forward RTRL -----------------------------------------------------------
 
 def tss_grads(model, params, x, y, masks, label_smoothing):
-    if model.rule != "rtrl" or model.readout != "per_step":
-        raise ValueError("streaming TSS = rule rtrl, per_step readout")
     rec, post = SR.tss_split(params)
     rec = {k: v.astype(x.dtype) for k, v in rec.items()}
+    if model.readout == "pooled_features":
+        if model.rule not in STREAMING_RULES_POOLED["tss"]:
+            raise ValueError("pooled streaming TSS = rule rtrl or spatial")
+        one = lambda xs, ys, m: PO.tss_pooled_grad(rec, post, xs, ys, model.rule,
+                                                   label_smoothing, m)
+        l, gr, gp, lg = jax.vmap(one)(x, y, masks)
+        return l.mean(), SR.tss_join(_mean(gr), _mean(gp)), lg
+    if model.rule != "rtrl" or model.readout != "per_step":
+        raise ValueError("streaming TSS = rule rtrl, per_step readout")
 
     def one(xs, ys, m):
         prob = SR.tss_problem(mask=m, smoothing=label_smoothing, with_logits=True,
@@ -203,15 +225,27 @@ def grad_fn(arm, model):
 def persistent_scalars(arm, model, n_in=20):
     """Logical real scalars carried per sequence by the EXECUTED stream (beyond
     the parameter-sized gradient accumulators that every implementation has)."""
+    pooled = getattr(model, "readout", None) == "pooled_features"
     if arm == "transport":
-        c = TM.storage_scalars(model.lines, "online")
-        return dict(recurrent=c["forward_registers"] + c["payload_and_orientation"],
-                    credit=c["credit_registers"], total=c["persistent"],
-                    time_indexed=0)
+        c = TM.storage_scalars(model.lines, model.rule if pooled else "online")
+        out = dict(recurrent=c["forward_registers"] + c["payload_and_orientation"],
+                   credit=c["credit_registers"], total=c["persistent"], time_indexed=0)
+        if pooled:
+            e = PO.pooled_extra_scalars(model.lines, model.lines * TM.TL.FEATURES,
+                                        model.readout_width)
+            out.update(pooled_objective=e, total=out["total"] + e["total"])
+        return out
     if arm == "tss":
         c = SR.persistent_scalars(model.cells, n_in, 2)
-        return dict(recurrent=c["state"], credit=c["input_traces"] + c["pole_traces"],
-                    total=c["total"], time_indexed=0)
+        out = dict(recurrent=c["state"], credit=c["input_traces"] + c["pole_traces"],
+                   total=c["total"], time_indexed=0)
+        if pooled:
+            e = PO.pooled_extra_scalars(model.cells * (2 + 2 * n_in), 2 * model.cells,
+                                        model.readout_width)
+            out.update(pooled_objective=e, total=out["total"] + e["total"])
+            if model.rule == "spatial":
+                out.update(note="spatial: the traces hold one-frame sensitivities only")
+        return out
     P = model.ssm.keywords["P"]
     per_layer = 2 * P + (model.d_model if arm == "alpha_p_s5" else 0)
     return dict(recurrent=per_layer * model.n_layers, credit=0,
@@ -233,8 +267,9 @@ def _mask_interceptor(mask):
 
 def reference_grads(model, params, x, y, masks, label_smoothing):
     """Reverse-mode gradient of the existing single-sequence module (its own
-    rule: custom VJP for transport online, autodiff through the scan for TSS,
-    the spatial surrogate for S5), per-step objective, the given masks."""
+    rule: custom VJP for transport online/current, autodiff through the scan
+    for TSS, the spatial surrogates), the model's objective (per-step, or
+    pooled_features when model.readout says so), the given masks."""
     def one(xs, ys, m):
         def loss(p):
             with nn.intercept_methods(_mask_interceptor(m)):
@@ -243,6 +278,8 @@ def reference_grads(model, params, x, y, masks, label_smoothing):
             target = optax.smooth_labels(jax.nn.one_hot(ys, logits.shape[-1]),
                                          label_smoothing)
             per = optax.softmax_cross_entropy(logits, jnp.broadcast_to(target, logits.shape))
+            if logits.ndim == 1:                  # pooled_features: one (C,) prediction
+                return per, logits
             return per.mean(), logits.mean(0)
         (l, pooled), g = jax.value_and_grad(loss, has_aux=True)(params)
         return l, g, pooled

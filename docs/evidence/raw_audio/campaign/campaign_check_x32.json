@@ -1,0 +1,270 @@
+{
+  "backend": "cpu",
+  "x64": false,
+  "tolerances": {
+    "equal": 0.003,
+    "finite_differences": 1e-06,
+    "float32_vs_float64": 0.003
+  },
+  "test_array_absent": true,
+  "params": {
+    "counts": {
+      "tss/rtrl/pooled_features": 48922,
+      "tss/spatial/pooled_features": 48922,
+      "tss/rtrl/per_step": 48922
+    },
+    "ok": true
+  },
+  "gradients": {
+    "batch": {
+      "B": 2,
+      "T": 16000,
+      "train_indices": [
+        7070,
+        14811
+      ],
+      "precision": "float32"
+    },
+    "tss/rtrl/pooled_features": {
+      "loss": 2.3406565189361572,
+      "grad_norm": 1.2250899076461792,
+      "reverse_s": 1.0694351196289062,
+      "parallel_vs_sequential": {
+        "rel": 4.634564902517013e-06,
+        "rel_global": 2.429675873827364e-07
+      },
+      "stream_s": 0.8674397468566895,
+      "stream_vs_reverse": {
+        "rel": 3.241217427785159e-06,
+        "rel_global": 1.1888826065842295e-06
+      },
+      "float32_vs_float64_reverse": null,
+      "float32_vs_float64_stream": null
+    },
+    "tss/spatial/pooled_features": {
+      "loss": 2.3406565189361572,
+      "grad_norm": 1.2248114347457886,
+      "reverse_s": 0.26076698303222656,
+      "parallel_vs_sequential": {
+        "rel": 2.3572438294650055e-06,
+        "rel_global": 2.377832970523741e-07
+      },
+      "stream_s": 0.8519339561462402,
+      "stream_vs_reverse": {
+        "rel": 3.691386154969223e-06,
+        "rel_global": 1.1952214435950737e-06
+      },
+      "float32_vs_float64_reverse": null,
+      "float32_vs_float64_stream": null,
+      "differs_from_rtrl_rel_global": 0.8036391735076904
+    },
+    "tss/rtrl/per_step": {
+      "loss": 2.4312524795532227,
+      "grad_norm": 5.0844407081604,
+      "reverse_s": 0.6554808616638184,
+      "parallel_vs_sequential": {
+        "rel": 3.598041530494811e-06,
+        "rel_global": 1.9929726136069803e-07
+      },
+      "stream_s": 0.7241616249084473,
+      "stream_vs_reverse": {
+        "rel": 4.273527338227723e-06,
+        "rel_global": 1.8898588223237311e-06
+      },
+      "float32_vs_float64_reverse": null,
+      "float32_vs_float64_stream": null
+    },
+    "transport_input_note": "algorithm check only: disc map of the raw sample with a per-line scale from the first 256 training rows; not a training configuration",
+    "transport/online/pooled_features": {
+      "loss": 2.307246446609497,
+      "grad_norm": 1.0289775133132935,
+      "reverse_s": 0.4121830463409424,
+      "stream_s": 0.6652448177337646,
+      "stream_vs_reverse": {
+        "rel": 3.501492756186053e-06,
+        "rel_global": 1.205219746225339e-06
+      },
+      "float32_vs_float64_stream": null,
+      "float32_vs_float64_reverse": null,
+      "stream_vs_full_bptt": {
+        "rel": 0.0020536710508167744,
+        "rel_global": 1.8112339148501633e-06
+      }
+    },
+    "transport/current/pooled_features": {
+      "loss": 2.307246446609497,
+      "grad_norm": 1.0289772748947144,
+      "reverse_s": 0.23953890800476074,
+      "stream_s": 0.5787460803985596,
+      "stream_vs_reverse": {
+        "rel": 5.607425919151865e-06,
+        "rel_global": 1.2052181546096108e-06
+      },
+      "float32_vs_float64_stream": null,
+      "float32_vs_float64_reverse": null,
+      "steering_differs_from_exact_rel": 0.9371469020843506
+    },
+    "transport/full/pooled_features": {
+      "loss": 2.307246446609497,
+      "grad_norm": 1.0289775133132935,
+      "reverse_s": 0.4414327144622803,
+      "float32_vs_float64_reverse": null
+    },
+    "state_saved": "state.npz"
+  },
+  "memory": {
+    "tss/rtrl/pooled_features/reverse": {
+      "161": {
+        "temp_bytes": 82604160,
+        "compile_s": 0.3871171474456787
+      },
+      "1600": {
+        "temp_bytes": 890049600,
+        "compile_s": 0.4394340515136719
+      },
+      "16000": {
+        "temp_bytes": 8930375232,
+        "compile_s": 0.6225321292877197
+      },
+      "temp_bytes_per_step_per_sequence": 17448.623333333333
+    },
+    "tss/spatial/pooled_features/reverse": {
+      "161": {
+        "temp_bytes": 62939136,
+        "compile_s": 0.24688291549682617
+      },
+      "1600": {
+        "temp_bytes": 626075904,
+        "compile_s": 0.31193017959594727
+      },
+      "16000": {
+        "temp_bytes": 6260738304,
+        "compile_s": 0.3174130916595459
+      },
+      "temp_bytes_per_step_per_sequence": 12228.0
+    },
+    "tss/rtrl/pooled_features/streaming": {
+      "161": {
+        "temp_bytes": 14812160,
+        "compile_s": 0.23299193382263184
+      },
+      "1600": {
+        "temp_bytes": 14996352,
+        "compile_s": 0.21309804916381836
+      },
+      "16000": {
+        "temp_bytes": 16839552,
+        "compile_s": 0.21443796157836914
+      },
+      "temp_bytes_per_step_per_sequence": 4.0
+    },
+    "tss/spatial/pooled_features/streaming": {
+      "161": {
+        "temp_bytes": 18104808,
+        "compile_s": 0.21737909317016602
+      },
+      "1600": {
+        "temp_bytes": 18289000,
+        "compile_s": 0.22364211082458496
+      },
+      "16000": {
+        "temp_bytes": 20132200,
+        "compile_s": 0.21071600914001465
+      },
+      "temp_bytes_per_step_per_sequence": 4.0
+    },
+    "tss/rtrl/per_step/streaming": {
+      "161": {
+        "temp_bytes": 6535024,
+        "compile_s": 0.24786090850830078
+      },
+      "1600": {
+        "temp_bytes": 6719216,
+        "compile_s": 0.20795702934265137
+      },
+      "16000": {
+        "temp_bytes": 10213616,
+        "compile_s": 0.2043750286102295
+      },
+      "temp_bytes_per_step_per_sequence": 7.583333333333333
+    },
+    "transport/full/pooled_features/reverse": {
+      "161": {
+        "temp_bytes": 108041160,
+        "compile_s": 0.31971192359924316
+      },
+      "1600": {
+        "temp_bytes": 1073780424,
+        "compile_s": 0.2997307777404785
+      },
+      "16000": {
+        "temp_bytes": 10737678024,
+        "compile_s": 0.30894994735717773
+      },
+      "temp_bytes_per_step_per_sequence": 20972.0
+    },
+    "transport/online/pooled_features/reverse": {
+      "161": {
+        "temp_bytes": 69264144,
+        "compile_s": 0.21628499031066895
+      },
+      "1600": {
+        "temp_bytes": 688743056,
+        "compile_s": 0.20578789710998535
+      },
+      "16000": {
+        "temp_bytes": 6887424656,
+        "compile_s": 0.242811918258667
+      },
+      "temp_bytes_per_step_per_sequence": 13452.0
+    },
+    "transport/online/pooled_features/streaming": {
+      "161": {
+        "temp_bytes": 1000696,
+        "compile_s": 0.2342839241027832
+      },
+      "1600": {
+        "temp_bytes": 1184888,
+        "compile_s": 0.2111809253692627
+      },
+      "16000": {
+        "temp_bytes": 4260472,
+        "compile_s": 0.21463513374328613
+      },
+      "temp_bytes_per_step_per_sequence": 6.674444444444444
+    },
+    "transport/current/pooled_features/streaming": {
+      "161": {
+        "temp_bytes": 775416,
+        "compile_s": 0.2077481746673584
+      },
+      "1600": {
+        "temp_bytes": 957048,
+        "compile_s": 0.20874905586242676
+      },
+      "16000": {
+        "temp_bytes": 4260472,
+        "compile_s": 0.2030789852142334
+      },
+      "temp_bytes_per_step_per_sequence": 7.168888888888889
+    }
+  },
+  "runtime": {
+    "transport/online/pooled_features/streaming": {
+      "step_s": 2.738310933113098,
+      "projected_epoch_s": 2631.5168067216873,
+      "temp_bytes": 4260472,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "transport/current/pooled_features/streaming": {
+      "step_s": 2.810868501663208,
+      "projected_epoch_s": 2701.244630098343,
+      "temp_bytes": 4260472,
+      "finite": true,
+      "peak_memory_bytes": null
+    }
+  },
+  "failures": [],
+  "passed": true
+}

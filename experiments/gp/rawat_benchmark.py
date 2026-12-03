@@ -134,7 +134,7 @@ PUBLISHED_OBJECTIVE = {"full": "pooled_features", "spatial": "per_step"}
 def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
                 objective="pooled_features", norm="batch", final_norm="default",
                 lines=None, projection_seed=0, cells=None, input_map="unit_circle",
-                disc_scale=None, batched=True, clock_scale=None):
+                disc_scale=None, batched=True, clock_scale=None, n_in=None):
     """batched=False returns the single-sequence module with the SAME parameter
     tree (the streaming gradients differentiate one sequence at a time)."""
     if arm in TSS_ARMS:
@@ -145,7 +145,7 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
         readout = "pooled_features" if objective == "pooled_features" else "per_step"
         cls = TSSM.BatchTSSClassifier if batched else TSSM.TSSClassifier
         return cls(cells=cells, rule=learning, readout=readout,
-                   training=training, d_output=D_OUTPUT)
+                   training=training, d_output=D_OUTPUT, n_in=n_in or SC.N_MFCC)
     if learning == "structured":
         if arm not in STRUCTURED_ARMS or n_layers != 1:
             raise ValueError("structured = native_s5 with n_layers 1 (fixed input projection)")
@@ -164,7 +164,7 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
         readout = "pooled_features" if objective == "pooled_features" else "per_step"
         cls = TM.BatchTransportClassifier if batched else TM.TransportClassifier
         return cls(lines=lines, rule=learning, readout=readout,
-                   training=training, d_output=D_OUTPUT,
+                   training=training, d_output=D_OUTPUT, n_in=n_in or SC.N_MFCC,
                    projection_seed=projection_seed,
                    input_map=input_map,
                    disc_scale=None if disc_scale is None
@@ -509,6 +509,8 @@ def model_options(args):
                     clock_scale=getattr(args, "clock_scale", None))
     if args.arm in TSS_ARMS:
         opts.update(cells=args.cells)
+    if args.arm in TSS_ARMS or args.arm in TRANSPORT_ARMS:
+        opts.update(n_in=input_shape(args)[1])        # 20 MFCC; 1 raw sample
     return opts
 
 
@@ -531,12 +533,13 @@ def streaming_train_step(state, x, y, rng, grads_of, hidden, rate, label_smoothi
 
 def streaming_supported(args):
     """None if `--grad_impl streaming` is available for these flags, else why not."""
-    family = args.arm if args.arm in ST.STREAMING_RULES else None
-    if family is None or args.learning not in ST.STREAMING_RULES[family]:
+    if args.objective not in ("per_step", "pooled_features"):
+        return "streaming implements the per_step and pooled_features objectives"
+    rules = ST.streaming_rules(args.objective)
+    family = args.arm if args.arm in rules else None
+    if family is None or args.learning not in rules[family]:
         return (f"no streaming implementation for arm {args.arm!r} with rule "
-                f"{args.learning!r} (available: {ST.STREAMING_RULES})")
-    if args.objective != "per_step":
-        return "streaming implements the per_step objective only"
+                f"{args.learning!r} and objective {args.objective!r} (available: {rules})")
     if args.norm != "layer" or args.final_norm != "layer":
         return "streaming needs the causal LayerNorm blocks and readout"
     return None
@@ -634,7 +637,7 @@ def executed_storage(args):
                     implementation="streaming")
     T = input_shape(args)[0]
     if args.arm in TRANSPORT_ARMS:
-        c = TM.storage_scalars(args.lines, args.learning, T, SC.N_MFCC)
+        c = TM.storage_scalars(args.lines, args.learning, T, input_shape(args)[1])
         tape = (c["reverse_tape"] if args.learning == "full"
                 else 24 * args.lines * T)       # custom VJP keeps b*w of every frame
         return dict(recurrent=c["forward_registers"] + c["payload_and_orientation"],
@@ -656,10 +659,10 @@ def executed_storage(args):
 def arm_state_counts(args):
     """Executed carry sizes, read from the bound module, not assumed."""
     if args.arm in TRANSPORT_ARMS:
-        return TM.storage_scalars(args.lines, args.learning, SC.N_FRAMES, SC.N_MFCC)
+        return TM.storage_scalars(args.lines, args.learning, *input_shape(args))
     if args.arm in TSS_ARMS:
         if args.learning == "rtrl":
-            return dict(SR.persistent_scalars(args.cells, SC.N_MFCC, 2),
+            return dict(SR.persistent_scalars(args.cells, input_shape(args)[1], 2),
                         note="logical online storage of the exact rule (state, "
                              "input traces, pole traces); training differentiates "
                              "the same forward map in reverse mode")
@@ -834,17 +837,18 @@ def main(argv=None):
     if args.expect_input and args.input_kind != args.expect_input:
         raise SystemExit(f"REFUSING: cache input is {args.input_kind!r}, "
                          f"expected {args.expect_input!r}")
-    if args.input_kind != "mfcc" and (args.arm in TRANSPORT_ARMS or args.arm in TSS_ARMS):
-        # declared, not silently adapted: the transport disc map and the TSS
-        # initial timescales are defined on MFCC frames (docs/RAW_AUDIO_PILOT.md)
+    if args.input_kind != "mfcc" and args.arm in TRANSPORT_ARMS:
+        # declared, not silently adapted: the transport disc map, clock and
+        # horizon are defined on MFCC frames; the raw-waveform adaptation awaits
+        # approval (docs/RAW_AUDIO_CAMPAIGN.md)
         raise SystemExit(f"REFUSING: arm {args.arm!r} is not enabled for "
-                         f"{args.input_kind!r} input (raw-audio pilot: S5 arms only)")
+                         f"{args.input_kind!r} input")
     steps_per_epoch = Xtr.shape[0] // args.batch
     disc_info = None
     if args.arm in TRANSPORT_ARMS and args.input_map == "disc":
         # fixed per-line scale from the TRAINING split only (no labels): every
         # training frame lies in the unit disc; recorded with the run
-        Pd = TM.make_projection("disc", args.projection_seed, args.lines, SC.N_MFCC,
+        Pd = TM.make_projection("disc", args.projection_seed, args.lines, args.n_in,
                                 jnp.float32)
         args.disc_scale = [float(v) for v in TL.disc_scale(Xtr, onp.asarray(Pd))]
         disc_info = dict(scale=args.disc_scale, source="max projected radius over "

@@ -9,6 +9,13 @@
 #              validation, checkpoint/resume                  (4 GPUs, <= 2 h)
 #   3 profile  executed-step profiling of the group's arms   (4 GPUs, <= 4 h)
 #   4 train    the group, seed SEED                          (4 GPUs, <= 24 h; resubmit to resume)
+# The gate is incremental (docs/VALIDATION_PIPELINE.md): it always runs as a job,
+# but reuses earlier PASS steps that nothing in the commit range can affect.
+# Smoke and profile are NOT submitted again only for an IDENTICAL resubmission:
+# a PASS smoke/profile at this exact commit, for this group's exact arms, whose
+# recorded environment equals this node's (and the fingerprint of the newest
+# PASS gate at this commit). Any new commit or configuration runs them.
+# REUSE_STAGES=0 always submits them.
 # Run where `sbatch` works and this checkout is readable:
 #   bash slurm/submit_group.sh <full sha> <group> [seed, default 0]
 set -euo pipefail
@@ -32,11 +39,35 @@ sb() { sbatch --parsable --kill-on-invalid-dep=yes "$@"; }
 if [[ "$GROUP" == raw-* ]]; then
   # raw-waveform groups: build/verify the raw cache first; the gate adds its raw-audio section
   R=$(sb "$HERE/raw_cache.sbatch" "$SHA");                               echo "rawcache $R"
-  G=$(sb --dependency=afterok:$R --export=ALL,GATE_RAW=1 "$HERE/gate.sbatch" "$SHA"); echo "gate     $G (GATE_RAW=1)"
+  if [[ "$GROUP" == raw-c* ]]; then   # raw TSS / transport campaign: its own checks (docs/RAW_AUDIO_CAMPAIGN.md)
+    G=$(sb --dependency=afterok:$R --export=ALL,GATE_SECTIONS="core rawcampaign" "$HERE/gate.sbatch" "$SHA"); echo "gate     $G (core rawcampaign)"
+  else
+    G=$(sb --dependency=afterok:$R --export=ALL,GATE_RAW=1 "$HERE/gate.sbatch" "$SHA"); echo "gate     $G (GATE_RAW=1)"
+  fi
 else
   G=$(sb "$HERE/gate.sbatch" "$SHA");                                    echo "gate     $G"
 fi
-S=$(sb --dependency=afterok:$G "$HERE/smoke.sbatch" "$SHA" "$GROUP");    echo "smoke    $S"
-P=$(sb --dependency=afterok:$S "$HERE/profile.sbatch" "$SHA" "$GROUP");  echo "profile  $P"
-T=$(sb --dependency=afterok:$P "$HERE/train.sbatch" "$SHA" "$GROUP" "$SEED"); echo "train    $T"
+# identical resubmission? (needs this checkout's venv to fingerprint the environment)
+VPY="$HERE/../.venv/bin/python"
+prior_stage() {   # prior_stage KIND "NAMES" -> prints the reusable root, else fails
+  [[ "${REUSE_STAGES:-1}" == 1 && -x "$VPY" ]] || return 1
+  ( cd "$HERE/.." && PYTHONPATH="$PWD" "$VPY" -m experiments.validation.ledger prior-stage \
+      --kind "$1" --runs "$STUDY_RUNS" --commit "$SHA" --group "$GROUP" --names "$2" --repo . )
+}
+arm_names() {     # arm_names SPEC... -> run names
+  local s; for s in "$@"; do ( cd "$HERE/.." && PYTHONPATH="$PWD" "$VPY" -m experiments.transport.arms name "$s" ); done | tr '\n' ' '
+}
+LAST=$G
+if [[ -x "$VPY" ]] && SR=$(prior_stage smoke "$(arm_names $ARMS)"); then
+  echo "smoke    not resubmitted: $SR passed at this commit, group and environment"
+else
+  S=$(sb --dependency=afterok:$LAST "$HERE/smoke.sbatch" "$SHA" "$GROUP"); echo "smoke    $S"; LAST=$S
+fi
+EXTRA="$(STUDY_TMP="$(mktemp -d)" bash -c 'source "$1/../bin/run_experiments/study_common.sh" >/dev/null; group_profile_extra "$2"' _ "$HERE" "$GROUP")"
+if [[ -x "$VPY" ]] && PR=$(prior_stage profile "$(arm_names $ARMS $EXTRA)"); then
+  echo "profile  not resubmitted: $PR passed at this commit, group and environment"
+else
+  P=$(sb --dependency=afterok:$LAST "$HERE/profile.sbatch" "$SHA" "$GROUP"); echo "profile  $P"; LAST=$P
+fi
+T=$(sb --dependency=afterok:$LAST "$HERE/train.sbatch" "$SHA" "$GROUP" "$SEED"); echo "train    $T"
 echo "logs: $STUDY_RUNS/slurm/<job-name>-<jobid>.out   queue: squeue -u $USER"

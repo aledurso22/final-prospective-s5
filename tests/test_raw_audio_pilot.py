@@ -159,7 +159,7 @@ def test_the_four_configurations_have_identical_parameters(tmp_path):
     assert len(counts) == 1 and next(iter(counts))[0] == 48906
 
 
-def test_runner_refuses_mismatched_input_and_the_mfcc_learners(tmp_path):
+def test_runner_refuses_mismatched_input_and_the_transport_learner(tmp_path):
     _small_raw_cache(tmp_path / "c")
     base = ["--mode", "integration", "--data_cache", str(tmp_path / "c"), "--outdir",
             str(tmp_path / "runs"), "--batch", "4", "--allow_cpu"]
@@ -167,8 +167,10 @@ def test_runner_refuses_mismatched_input_and_the_mfcc_learners(tmp_path):
         RB.main(base + _flags("raw:alpha_p_s5:full:per_step")[:-2] + ["--expect_input", "mfcc"])
     with pytest.raises(SystemExit, match="not enabled"):
         RB.main(base + AR.parse("transport:online:4")["flags"][:-2])
-    with pytest.raises(SystemExit, match="not enabled"):
-        RB.main(base + AR.parse("tss:rtrl:6")["flags"][:-2])
+    # TSS is enabled on the raw sample (raw campaign, docs/RAW_AUDIO_CAMPAIGN.md):
+    # n_in comes from the manifest (1), parameters from the cell count
+    rec = RB.main(base + AR.parse("raw:tss:rtrl:6:pooled")["flags"])
+    assert rec["params"]["total"] == 6 * 4 + 2 * 12 + 12 * 64 + 64 + 64 * 256 + 256 + 2570
 
 
 def test_mfcc_configs_keep_their_input_shape():

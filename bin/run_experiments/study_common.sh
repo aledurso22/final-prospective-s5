@@ -51,6 +51,10 @@ group_profile_extra() {   # arms PROFILED (not trained) with a group: costs of o
     raw-pilot) echo "raw:alpha_p_s5:spatial:per_step:streaming";;   # the genuinely streaming engine
   esac
 }
+# raw campaign (docs/RAW_AUDIO_CAMPAIGN.md): TSS 218 on the raw sample, pooled
+# objective; the transport arms are added once the raw-waveform adaptation is
+# approved. Integrated by the gate section "rawcampaign" (with the streaming engines).
+RAW_CAMPAIGN_ARMS="raw:tss:rtrl:218:pooled raw:tss:spatial:218:pooled raw:tss:rtrl:218:pooled:streaming raw:tss:spatial:218:pooled:streaming"
 arm_cache() {   # arm_cache SPEC -> the cache its runner reads
   case "$1" in raw:*) echo "$RAW_DISJOINT";; *) echo "$DISJOINT";; esac
 }
