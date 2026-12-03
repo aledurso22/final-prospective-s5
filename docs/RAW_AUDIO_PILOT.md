@@ -70,7 +70,7 @@ The MFCC path is unchanged bit for bit: integration loss, gradient norm and comp
 - `tests/test_transport_training.py::test_tss_trains_and_clips_log_tau[rtrl]` and `[spatial]`;
 - `tests/test_study_campaign.py::test_summary_from_a_real_runner_group`.
 
-They fail with `lax.concatenate requires arguments to have the same dtypes, got complex64, complex128` (raised in `s5/rawat_s5.py:222` `diagonal_scan_drive`, reached from the TSS memory at `s5/tss/model.py:60`; neither file is touched by the pilot; the cause was not investigated further). The GPU gate is unaffected:
+They fail with `lax.concatenate requires arguments to have the same dtypes, got complex64, complex128` (raised in `s5/rawat_s5.py:222` `diagonal_scan_drive`, reached from the TSS memory at `s5/tss/model.py:60`; neither file is touched by the pilot; cause: `np.ones` without a dtype is float64 under x64, so float32 coefficients met a complex64 drive as complex128; fixed after 3430e47, with float32 bit-identical and all float64 suites passing; see docs/RAW_AUDIO_CAMPAIGN.md §7). The GPU gate is unaffected:
 - its float64 step (`pytest-x64`) runs only the exactness set (`test_online_gradients`, `test_transport_core`, `test_transport_clock_scale`, `test_structured`, `test_streaming_training`), which passes: 132 passed, 12 skipped;
 - `test_transport_training.py` runs in the gate in float32 only, where it passes;
 - `test_study_campaign.py` is not part of the gate.

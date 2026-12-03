@@ -215,7 +215,9 @@ def diagonal_scan_drive(a_bar, drive, reset_mask=None):
     """h_k = a_bar h_{k-1} + drive_k, reusing the original diagonal scan."""
     from .ssm import binary_operator
     L = drive.shape[0]
-    A = a_bar * np.ones((L, a_bar.shape[0]))
+    # ones in a_bar's own (real) precision: float32 coefficients stay complex64
+    # when float64 is enabled (np.ones would default to float64 there)
+    A = a_bar * np.ones((L, a_bar.shape[0]), a_bar.real.dtype)
     if reset_mask is not None:
         keep = (~np.asarray(reset_mask, dtype=bool))[:, None].astype(a_bar.dtype)
         A = A * keep
