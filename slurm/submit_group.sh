@@ -40,7 +40,9 @@ if [[ "$GROUP" == raw-* ]]; then
   # raw-waveform groups: build/verify the raw cache first; the gate adds its raw-audio section
   R=$(sb "$HERE/raw_cache.sbatch" "$SHA");                               echo "rawcache $R"
   if [[ "$GROUP" == raw-c* ]]; then   # raw TSS / transport campaign: its own checks (docs/RAW_AUDIO_CAMPAIGN.md)
-    G=$(sb --dependency=afterok:$R --export=ALL,GATE_SECTIONS="core rawcampaign" "$HERE/gate.sbatch" "$SHA"); echo "gate     $G (core rawcampaign)"
+    SECS="core rawcampaign"   # raw S5 arms (raw-c3) also need the pilot checks study_train.sh requires
+    [[ " $ARMS" == *" raw:alpha_p_s5:"* || " $ARMS" == *" raw:native_s5:"* ]] && SECS="core raw rawcampaign"
+    G=$(sb --dependency=afterok:$R --export=ALL,GATE_SECTIONS="$SECS" "$HERE/gate.sbatch" "$SHA"); echo "gate     $G ($SECS)"
   else
     G=$(sb --dependency=afterok:$R --export=ALL,GATE_RAW=1 "$HERE/gate.sbatch" "$SHA"); echo "gate     $G (GATE_RAW=1)"
   fi

@@ -40,12 +40,19 @@ class TransportClassifier(nn.Module):
     #: optional FIXED per-line clock multipliers beta_u in (0, 1] (tuple of U
     #: floats): c = beta c_original. Not a parameter; None = the original clock.
     clock_scale: tuple = None
+    #: "polarized" (the learner) or "conventional" (the two-payload comparator,
+    #: s5.transport.line.conventional_run; rule full only)
+    representation: str = "polarized"
 
     def setup(self):
         if self.rule not in TL.RULES:
             raise ValueError(f"rule must be one of {TL.RULES}")
         if self.readout not in ("per_step", "pooled_features"):
             raise ValueError(f"unknown readout {self.readout!r}")
+        if self.representation not in ("polarized", "conventional"):
+            raise ValueError(f"unknown representation {self.representation!r}")
+        if self.representation == "conventional" and self.rule != "full":
+            raise ValueError("the conventional comparator trains with full BPTT only")
         if self.clock_scale is not None and len(self.clock_scale) != self.lines:
             raise ValueError("clock_scale needs one beta per line")
         self.steering = self.param(
@@ -65,7 +72,10 @@ class TransportClassifier(nn.Module):
         X, Y = TL.project(x, self.projection(x.dtype), self.input_map, self.disc_scale)
         theta = self.steering.astype(x.dtype)
         beta = None if self.clock_scale is None else jnp.asarray(self.clock_scale, x.dtype)
-        feat = TL.bank(theta, X, Y, rule=self.rule, beta=beta)   # (T, U, 24)
+        if self.representation == "conventional":
+            feat = TL.conventional_run(theta, X, Y, beta)         # (T, U, 24)
+        else:
+            feat = TL.bank(theta, X, Y, rule=self.rule, beta=beta)   # (T, U, 24)
         return feat.reshape(x.shape[0], self.lines * TL.FEATURES)
 
     def __call__(self, x, integration_timesteps=None, lengths=None):

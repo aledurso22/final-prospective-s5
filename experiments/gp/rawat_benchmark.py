@@ -63,6 +63,7 @@ from s5.structured import rtrl as SR
 from s5.transport import line as TL
 from s5.transport import model as TM
 from s5.tss import model as TSSM
+from s5 import acoustic_frontend as FE
 
 #: Appendix E.3 defaults for the depth-4 width-32 MFCC row of Table 6
 HIPPO_BLOCKS = 8
@@ -134,9 +135,22 @@ PUBLISHED_OBJECTIVE = {"full": "pooled_features", "spatial": "per_step"}
 def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
                 objective="pooled_features", norm="batch", final_norm="default",
                 lines=None, projection_seed=0, cells=None, input_map="unit_circle",
-                disc_scale=None, batched=True, clock_scale=None, n_in=None):
+                disc_scale=None, batched=True, clock_scale=None, n_in=None, frontend=None,
+                representation="polarized"):
     """batched=False returns the single-sequence module with the SAME parameter
-    tree (the streaming gradients differentiate one sequence at a time)."""
+    tree (the streaming gradients differentiate one sequence at a time).
+    frontend: the fixed acoustic front end's constants (s5.acoustic_frontend),
+    applied to the raw waveform before the learner (whose n_in is then 20)."""
+    m = _build_model(arm, d_model, ssm_size, n_layers, training, learning, objective, norm,
+                     final_norm, lines, projection_seed, cells, input_map, disc_scale,
+                     batched, clock_scale, FE.BANDS if frontend is not None else n_in,
+                     representation)
+    return m if frontend is None else FE.WithFrontend(m, frontend, batched)
+
+
+def _build_model(arm, d_model, ssm_size, n_layers, training, learning, objective, norm,
+                 final_norm, lines, projection_seed, cells, input_map, disc_scale,
+                 batched, clock_scale, n_in, representation="polarized"):
     if arm in TSS_ARMS:
         if learning not in TSS_RULES:
             raise ValueError(f"tss learning must be one of {TSS_RULES}")
@@ -169,7 +183,8 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
                    input_map=input_map,
                    disc_scale=None if disc_scale is None
                    else tuple(float(v) for v in disc_scale),
-                   clock_scale=TL.parse_clock_scale(clock_scale, lines))
+                   clock_scale=TL.parse_clock_scale(clock_scale, lines),
+                   representation=representation)
     if learning in ("online", "current"):
         raise ValueError(f"learning {learning!r} is defined for the transport arm only")
     if learning not in LEARNING_RULES:
@@ -506,12 +521,24 @@ def model_options(args):
         opts.update(lines=args.lines, projection_seed=args.projection_seed,
                     input_map=getattr(args, "input_map", "unit_circle"),
                     disc_scale=getattr(args, "disc_scale", None),
-                    clock_scale=getattr(args, "clock_scale", None))
+                    clock_scale=getattr(args, "clock_scale", None),
+                    representation=getattr(args, "representation", "polarized"))
     if args.arm in TSS_ARMS:
         opts.update(cells=args.cells)
     if args.arm in TSS_ARMS or args.arm in TRANSPORT_ARMS:
         opts.update(n_in=input_shape(args)[1])        # 20 MFCC; 1 raw sample
+    fc = frontend_constants(args)
+    if fc is not None:
+        opts.update(frontend=fc)                      # the learner then sees 20 bands
     return opts
+
+
+def frontend_constants(args):
+    """The run's fixed front-end constants, or None (no front end)."""
+    if getattr(args, "frontend", "none") in (None, "none"):
+        return None
+    st = args.frontend_stats
+    return FE.constants(st["mean"], st["std"])
 
 
 def apply_update(state, grads):
@@ -542,6 +569,8 @@ def streaming_supported(args):
                 f"{args.learning!r} and objective {args.objective!r} (available: {rules})")
     if args.norm != "layer" or args.final_norm != "layer":
         return "streaming needs the causal LayerNorm blocks and readout"
+    if getattr(args, "frontend", "none") not in (None, "none") and args.objective != "pooled_features":
+        return "streaming with the acoustic front end implements the pooled objective"
     return None
 
 
@@ -551,7 +580,8 @@ def make_step(args, model):
     if getattr(args, "grad_impl", "reverse") == "streaming":
         single = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers,
                              training=True, batched=False, **model_options(args))
-        grads_of = ST.grad_fn(args.arm, single)
+        inner, fc = FE.unwrap(single)
+        grads_of = ST.grad_fn(args.arm, inner, frontend=fc)
         return jax.jit(partial(streaming_train_step, grads_of=grads_of,
                                hidden=single.mlp_hidden, rate=single.mlp_dropout,
                                label_smoothing=args.label_smoothing))
@@ -628,13 +658,37 @@ GRAD_IMPL_NOTE = {
 }
 
 
+def streaming_buffers(args):
+    """Input-side storage per sequence (real scalars), for both implementations.
+
+    input_held: the raw clip (or MFCC frames) the executed step receives as its
+      batch argument, T x n_in; an online deployment holding one sample at a
+      time would need n_in (input_required_online).
+    frontend_state: the front end's filter/envelope state (60), streaming only.
+    frontend_output_buffer: the accelerated path computes the front end for the
+      whole sequence before the learner, T x 20; the streams compute it per tick (0).
+    """
+    T, n_in = input_shape(args)
+    fe = getattr(args, "frontend", "none") not in (None, "none")
+    streaming = getattr(args, "grad_impl", "reverse") == "streaming"
+    out = dict(input_held=T * n_in, input_required_online=n_in,
+               frontend_state=FE.BANDS * FE.STATE if (fe and streaming) else 0,
+               frontend_output_buffer=FE.BANDS * T if (fe and not streaming) else 0)
+    if fe:
+        out["frontend"] = FE.NAME
+    return out
+
+
 def executed_storage(args):
-    """Persistent per-sequence storage of the algorithm the training loop runs."""
+    """Persistent per-sequence storage of the algorithm the training loop runs
+    (real scalars), with the input-side buffers (`streaming_buffers`)."""
     if args.grad_impl == "streaming":
         single = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers,
                              training=True, batched=False, **model_options(args))
-        return dict(ST.persistent_scalars(args.arm, single, input_shape(args)[1]),
-                    implementation="streaming")
+        inner, fc = FE.unwrap(single)
+        return dict(ST.persistent_scalars(args.arm, inner, FE.BANDS if fc is not None
+                                          else input_shape(args)[1]),
+                    implementation="streaming", **streaming_buffers(args))
     T = input_shape(args)[0]
     if args.arm in TRANSPORT_ARMS:
         c = TM.storage_scalars(args.lines, args.learning, T, input_shape(args)[1])
@@ -643,23 +697,26 @@ def executed_storage(args):
         return dict(recurrent=c["forward_registers"] + c["payload_and_orientation"],
                     credit=0, time_indexed=tape, implementation="reverse",
                     note="custom VJP / BPTT: a per-frame buffer is kept for the "
-                         "backward contraction")
+                         "backward contraction", **streaming_buffers(args))
     if args.arm in TSS_ARMS:
         return dict(recurrent=2 * args.cells, credit=0, time_indexed=2 * args.cells * T,
                     implementation="reverse",
-                    note="reverse mode keeps the state of every frame (lower bound)")
+                    note="reverse mode keeps the state of every frame (lower bound)",
+                    **streaming_buffers(args))
     per_layer = (args.ssm_size + (args.d_model if args.arm == "alpha_p_s5" else 0))
     return dict(recurrent=per_layer * args.n_layers, credit=0,
                 time_indexed=per_layer * args.n_layers * T, implementation="reverse",
                 note="reverse mode keeps at least the state (and delayed input) of "
                      "every frame and layer; the compiled step's temp memory is the "
-                     "measured figure")
+                     "measured figure", **streaming_buffers(args))
 
 
 def arm_state_counts(args):
     """Executed carry sizes, read from the bound module, not assumed."""
     if args.arm in TRANSPORT_ARMS:
-        return TM.storage_scalars(args.lines, args.learning, *input_shape(args))
+        T, n_in = input_shape(args)
+        return TM.storage_scalars(args.lines, args.learning, T,
+                                  FE.BANDS if frontend_constants(args) is not None else n_in)
     if args.arm in TSS_ARMS:
         if args.learning == "rtrl":
             return dict(SR.persistent_scalars(args.cells, input_shape(args)[1], 2),
@@ -774,6 +831,13 @@ def main(argv=None):
     ap.add_argument("--expect_split_scheme", default=None,
                     choices=list(SC.SPLIT_SCHEMES),
                     help="refuse a cache whose manifest records another split")
+    ap.add_argument("--representation", default="polarized", choices=["polarized", "conventional"],
+                    help="transport only: polarized (the learner) or the conventional "
+                         "two-payload comparator (s5.transport.line.conventional_run; "
+                         "--learning full)")
+    ap.add_argument("--frontend", default="none", choices=["none", FE.NAME],
+                    help="fixed causal acoustic front end on the raw waveform "
+                         "(s5/acoustic_frontend.py): 20 log band envelopes per sample")
     ap.add_argument("--expect_input", default=None, choices=["mfcc", "raw"],
                     help="refuse a cache whose manifest records another input "
                          "(mfcc: 161 x 20 MFCC frames; raw: 16000 x 1 waveform samples)")
@@ -837,25 +901,43 @@ def main(argv=None):
     if args.expect_input and args.input_kind != args.expect_input:
         raise SystemExit(f"REFUSING: cache input is {args.input_kind!r}, "
                          f"expected {args.expect_input!r}")
-    if args.input_kind != "mfcc" and args.arm in TRANSPORT_ARMS:
-        # declared, not silently adapted: the transport disc map, clock and
-        # horizon are defined on MFCC frames; the raw-waveform adaptation awaits
-        # approval (docs/RAW_AUDIO_CAMPAIGN.md)
+    fe_on = args.frontend != "none"
+    if fe_on and (args.input_kind != "raw" or args.n_in != 1):
+        raise SystemExit("REFUSING: the acoustic front end takes the raw waveform (16000 x 1)")
+    if args.input_kind != "mfcc" and args.arm in TRANSPORT_ARMS and not fe_on:
+        # the transport line on raw samples: 1 ms horizon, inert steering
+        # (docs/RAW_AUDIO_CAMPAIGN.md section 3); its adaptation is the front end
         raise SystemExit(f"REFUSING: arm {args.arm!r} is not enabled for "
-                         f"{args.input_kind!r} input")
+                         f"{args.input_kind!r} input without --frontend")
+    if fe_on:
+        # fixed constants from the TRAINING split only (every sample; no labels)
+        mu, sd = FE.fit_stats(Xtr)
+        args.frontend_stats = dict(mean=[float(v) for v in mu], std=[float(v) for v in sd])
     steps_per_epoch = Xtr.shape[0] // args.batch
     disc_info = None
     if args.arm in TRANSPORT_ARMS and args.input_map == "disc":
         # fixed per-line scale from the TRAINING split only (no labels): every
         # training frame lies in the unit disc; recorded with the run
-        Pd = TM.make_projection("disc", args.projection_seed, args.lines, args.n_in,
-                                jnp.float32)
-        args.disc_scale = [float(v) for v in TL.disc_scale(Xtr, onp.asarray(Pd))]
+        fc = frontend_constants(args)
+        Pd = onp.asarray(TM.make_projection("disc", args.projection_seed, args.lines,
+                                            FE.BANDS if fc is not None else args.n_in,
+                                            jnp.float32))
+        if fc is None:
+            args.disc_scale = [float(v) for v in TL.disc_scale(Xtr, Pd)]
+            sat = (TL.saturation_fraction(data["val"][0], Pd, args.disc_scale)
+                   if "val" in data else None)
+        else:          # the projection reads the front-end output: its training max
+            args.disc_scale = [float(v) for v in onp.max(
+                FE.map_batches(fc, Xtr, lambda V: TL.disc_scale(V, Pd)), axis=0)]
+            sat = None
+            if "val" in data:
+                Xv = data["val"][0]
+                fr = FE.map_batches(fc, Xv, lambda V: (TL.saturation_fraction(
+                    V, Pd, args.disc_scale), V.shape[0]))
+                sat = sum(f * n for f, n in fr) / max(sum(n for _, n in fr), 1)
         disc_info = dict(scale=args.disc_scale, source="max projected radius over "
-                         "the training split", val_saturation_fraction=(
-                             TL.saturation_fraction(data["val"][0], onp.asarray(Pd),
-                                                    args.disc_scale)
-                             if "val" in data else None))
+                         "the training split" + (" (front-end output)" if fc is not None else ""),
+                         val_saturation_fraction=sat)
     model, eval_model, state, groups = init_everything(args, steps_per_epoch)
     if args.learning == "hybrid":
         exact_group_mask(state.params, args.exact_groups)     # validate the spec now
@@ -904,7 +986,9 @@ def main(argv=None):
                                              "clock, c = beta c_original (None = 1)"),
                               reference="transport_tss_cpu/transport_step.hpp; "
                                         "transport_full.cpp sha256 e376a932")
-    meta_extra = dict(arm=args.arm, arm_definition=arm_definition,
+    frontend_info = (FE.describe(args.frontend_stats["mean"], args.frontend_stats["std"])
+                     if args.frontend != "none" else None)
+    meta_extra = dict(arm=args.arm, arm_definition=arm_definition, frontend=frontend_info,
                       backend=backend, params=n_params, state_counts=counts,
                       grad_impl=args.grad_impl,
                       gradient_implementation=GRAD_IMPL_NOTE[args.grad_impl],

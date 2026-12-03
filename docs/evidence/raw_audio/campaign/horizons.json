@@ -1,0 +1,91 @@
+{
+  "mfcc_frames_per_s": 160.0,
+  "mfcc_hop": 100,
+  "rows": 64,
+  "theta": "initialisation (seed 0); no trained angles exist for raw input",
+  "scales": "disc scale: MFCC from 2000 training rows, front end from the same `rows` training rows (statistics too)",
+  "mfcc_beta_1_2": {
+    "beta": 0.5,
+    "tick_ms": 6.25,
+    "impulse_tick": 40,
+    "window_ticks": 121,
+    "window_ms": 756.25,
+    "lag90": {
+      "ticks": 31.0,
+      "ms": 193.75
+    },
+    "lag99": {
+      "ticks": 39.0,
+      "ms": 243.75
+    },
+    "mean_lag": {
+      "ticks": 15.214700549301716,
+      "ms": 95.09187843313572
+    },
+    "truncated_lines": 0,
+    "per_line_lag90_ms": [
+      193.75,
+      200.0,
+      200.0,
+      193.75,
+      193.75,
+      193.75,
+      200.0,
+      193.75,
+      200.0,
+      193.75,
+      200.0,
+      200.0,
+      193.75,
+      200.0,
+      193.75,
+      193.75,
+      200.0,
+      193.75,
+      193.75,
+      200.0
+    ]
+  },
+  "frontend_beta_1/200": {
+    "beta": 0.005,
+    "tick_ms": 0.0625,
+    "impulse_tick": 4000,
+    "window_ticks": 12000,
+    "window_ms": 750.0,
+    "lag90": {
+      "ticks": 3209.5,
+      "ms": 200.59375
+    },
+    "lag99": {
+      "ticks": 4183.0,
+      "ms": 261.4375
+    },
+    "mean_lag": {
+      "ticks": 1538.0222360276705,
+      "ms": 96.1263897517294
+    },
+    "truncated_lines": 0,
+    "per_line_lag90_ms": [
+      216.8125,
+      194.25,
+      213.125,
+      200.25,
+      220.375,
+      198.3125,
+      202.8125,
+      206.6875,
+      198.125,
+      193.75,
+      199.0,
+      197.75,
+      197.875,
+      198.8125,
+      204.5625,
+      200.6875,
+      216.1875,
+      207.0,
+      200.5,
+      205.6875
+    ]
+  }
+}

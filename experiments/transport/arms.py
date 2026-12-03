@@ -18,7 +18,16 @@ split, causal LayerNorm, per_step objective):
         for BOTH rules. Gradient implementation: reverse mode (parallel scan;
         accelerated) unless :streaming (spatial per_step only: the genuinely
         streaming engine, profiled for its costs). Name raw-<family>-<rule>-L<n>-<obj>[-streaming].
-    raw:tss:<rtrl|spatial>:<cells>:<per_step|pooled>[:streaming]
+    raw:transport:<full|online|current|conventional>:<lines>:<per_step|pooled>:fe[:beta=<b>][:streaming]
+        conventional = the matched two-payload comparator (no polarisation;
+        theta steers the clock only), trained with full BPTT.
+        transport on the raw waveform behind the fixed acoustic front end (fe is
+        required: docs/RAW_AUDIO_CAMPAIGN.md). beta defaults to 1/200 (the
+        MFCC-selected 1/2 at 160 frames/s in physical time). Disc map.
+        Name raw-transport-<rule>-U<lines>-<obj>-fe-b<beta>[-streaming].
+    :fe on raw:tss / raw:<s5> arms: the same fixed front end before the learner
+        (--frontend envelope20; name suffix -fe). Streaming with fe: pooled only.
+    raw:tss:<rtrl|spatial>:<cells>:<per_step|pooled>[:fe][:streaming]
         TSS on the raw waveform (n_in = 1; 218 cells = the parameter-matched
         48,922). Reverse mode (accelerated; rtrl = exact, spatial = the
         one-frame truncation) unless :streaming: the genuinely online engine
@@ -53,31 +62,59 @@ STREAMING = ["--grad_impl", "streaming"]
 RAW_COMMON = ["--norm", "layer", "--final_norm", "layer",
               "--expect_split_scheme", "speaker_disjoint", "--expect_input", "raw"]
 RAW_OBJECTIVE = {"per_step": "per_step", "pooled": "pooled_features"}
+FRONTEND = ["--frontend", "envelope20"]
+#: raw transport clock: the g5-selected beta = 1/2 at 160 MFCC frames/s, in
+#: physical time at 16 kHz (impulse horizons verified: docs/RAW_AUDIO_CAMPAIGN.md)
+RAW_TRANSPORT_BETA = "1/200"
 
 
 def parse(spec, n_layers=2, width=64):
     m = re.fullmatch(r"raw:(native_s5|alpha_p_s5):(full|spatial):(per_step|pooled)"
-                     r"(?:@L([1-9]\d*))?(:streaming)?", spec)
+                     r"(?:@L([1-9]\d*))?(:fe)?(:streaming)?", spec)
     if m:
-        fam, rule, obj, L, streaming = m.group(1), m.group(2), m.group(3), int(m.group(4) or n_layers), m.group(5)
-        if streaming and (rule != "spatial" or obj != "per_step"):
-            raise ValueError(f"{spec!r}: the streaming engine implements spatial per_step only")
-        return dict(name=f"raw-{fam}-{rule}-L{L}-{obj}" + ("-streaming" if streaming else ""),
+        fam, rule, obj, L, fe, streaming = (m.group(1), m.group(2), m.group(3),
+                                            int(m.group(4) or n_layers), m.group(5), m.group(6))
+        if streaming and (rule != "spatial" or obj != "per_step" or fe):
+            raise ValueError(f"{spec!r}: the streaming engine implements spatial per_step "
+                             "without the front end only")
+        return dict(name=f"raw-{fam}-{rule}-L{L}-{obj}" + ("-fe" if fe else "")
+                    + ("-streaming" if streaming else ""),
                     input="raw",
                     flags=["--arm", fam, "--learning", rule, "--d_model", str(width),
                            "--ssm_size", str(width), "--n_layers", str(L),
                            "--objective", RAW_OBJECTIVE[obj]] + RAW_COMMON
-                    + (STREAMING if streaming else []))
-    m = re.fullmatch(r"raw:tss:(rtrl|spatial):([1-9]\d*):(per_step|pooled)(:streaming)?", spec)
+                    + (FRONTEND if fe else []) + (STREAMING if streaming else []))
+    m = re.fullmatch(r"raw:transport:(full|online|current|conventional):([1-9]\d*):(per_step|pooled):fe"
+                     r"(?::beta=([0-9/.]+(?:,[0-9/.]+)*))?(:streaming)?", spec)
     if m:
-        rule, cells, obj, streaming = m.groups()
-        if streaming and obj == "per_step" and rule != "rtrl":
-            raise ValueError(f"{spec!r}: per_step streaming TSS is rtrl only")
-        return dict(name=f"raw-tss-{rule}-P{cells}-{obj}" + ("-streaming" if streaming else ""),
+        rule, lines, obj, beta, streaming = m.groups()
+        beta = beta or RAW_TRANSPORT_BETA
+        from s5.transport.line import parse_clock_scale
+        parse_clock_scale(beta, int(lines))                      # ValueError on a bad spec
+        if streaming and (rule in ("full", "conventional") or obj != "pooled"):
+            raise ValueError(f"{spec!r}: streaming transport with the front end is "
+                             "online/current, pooled")
+        return dict(name=f"raw-transport-{rule}-U{lines}-{obj}-fe-b"
+                    + "-".join(v.replace("/", "_") for v in beta.split(","))
+                    + ("-streaming" if streaming else ""),
+                    input="raw",
+                    flags=["--arm", "transport",
+                           "--learning", "full" if rule == "conventional" else rule,
+                           "--lines", lines, "--input_map", "disc", "--clock_scale", beta]
+                    + (["--representation", "conventional"] if rule == "conventional" else [])
+                    + ["--objective", RAW_OBJECTIVE[obj]] + RAW_COMMON + FRONTEND
+                    + (STREAMING if streaming else []))
+    m = re.fullmatch(r"raw:tss:(rtrl|spatial):([1-9]\d*):(per_step|pooled)(:fe)?(:streaming)?", spec)
+    if m:
+        rule, cells, obj, fe, streaming = m.groups()
+        if streaming and obj == "per_step" and (rule != "rtrl" or fe):
+            raise ValueError(f"{spec!r}: per_step streaming TSS is rtrl without the front end only")
+        return dict(name=f"raw-tss-{rule}-P{cells}-{obj}" + ("-fe" if fe else "")
+                    + ("-streaming" if streaming else ""),
                     input="raw",
                     flags=["--arm", "tss", "--learning", rule, "--cells", cells,
                            "--objective", RAW_OBJECTIVE[obj]] + RAW_COMMON
-                    + (STREAMING if streaming else []))
+                    + (FRONTEND if fe else []) + (STREAMING if streaming else []))
     m = re.fullmatch(r"(native_s5|alpha_p_s5):(full|spatial)(?:@L([1-9]\d*))?", spec)
     if m:
         L = int(m.group(3) or n_layers)

@@ -1,0 +1,212 @@
+{
+  "backend": "cpu",
+  "x64": false,
+  "tolerances": {
+    "equal": 0.003,
+    "finite_differences": 1e-06,
+    "float32_vs_float64": 0.003
+  },
+  "frontend": {
+    "name": "envelope20",
+    "fs": 16000.0,
+    "bands": 20,
+    "f_lo": 100.0,
+    "f_hi": 7000.0,
+    "tau_s": 0.01,
+    "floor": 0.001,
+    "centres_hz": [
+      99.99999999999996,
+      201.2554844777668,
+      315.32681037656766,
+      443.83607048649895,
+      588.6106648368182,
+      751.7092863009046,
+      935.4511951824936,
+      1142.4491990674264,
+      1375.646806913983,
+      1638.3600857124895,
+      1934.3248149153521,
+      2267.7496091729236,
+      2643.375764779808,
+      3066.5446808473125,
+      3543.2738139302496,
+      4080.3422461819105,
+      4685.387083815268,
+      5367.012056655294,
+      6134.909863066651,
+      7000.000000000001
+    ],
+    "Q": [
+      1.04638094404226,
+      1.869302611465867,
+      2.5997695492846806,
+      3.2481689879784357,
+      3.823721159242697,
+      4.334610407565231,
+      4.788101571499569,
+      5.190643289575989,
+      5.54795969985862,
+      5.865131837115287,
+      6.1466698850666575,
+      6.3965773111408515,
+      6.618407795728918,
+      6.8153157654743595,
+      6.9901012491794905,
+      7.1452496941791015,
+      7.28296730936968,
+      7.4052124374714925,
+      7.513723402637071,
+      7.610043229398251
+    ],
+    "k": 0.006230509376605298,
+    "trainable_parameters": 0,
+    "fixed_constants": 141,
+    "streaming_state_per_sequence": 60,
+    "flops_per_sample": 320,
+    "definition": "20 RBJ band-pass biquads (DF2T) -> |.| -> one-pole low-pass (tau 10 ms) -> log(. + 1e-3) -> training-split standardisation"
+  },
+  "transport": {
+    "lines": 20,
+    "beta": "1/200",
+    "input_map": "disc"
+  },
+  "test_array_absent": true,
+  "params": {
+    "counts": {
+      "tss/raw/218": 48922,
+      "tss/fe/170": 48854,
+      "transport/fe": 50974,
+      "transport/fe/conventional": 50974
+    },
+    "expected": {
+      "tss/raw/218": 48922,
+      "tss/fe/170": 48854,
+      "transport/fe": 50974,
+      "transport/fe/conventional": 50974
+    },
+    "ok": true
+  },
+  "runtime": {
+    "raw:tss:rtrl:218:pooled": {
+      "step_s": 0.9987430572509766,
+      "projected_epoch_s": 959.7920780181885,
+      "temp_bytes": 8930375232,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:tss:spatial:218:pooled": {
+      "step_s": 0.5723294019699097,
+      "projected_epoch_s": 550.0085552930832,
+      "temp_bytes": 6260738304,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:tss:rtrl:218:pooled:streaming": {
+      "step_s": 21.938207507133484,
+      "projected_epoch_s": 21082.617414355278,
+      "temp_bytes": 16839552,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:tss:spatial:218:pooled:streaming": {
+      "step_s": 22.118942499160767,
+      "projected_epoch_s": 21256.303741693497,
+      "temp_bytes": 20132200,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:tss:rtrl:218:per_step:streaming": {
+      "step_s": 2.1787790060043335,
+      "projected_epoch_s": 2093.8066247701645,
+      "temp_bytes": 10213616,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:tss:rtrl:170:pooled:fe": {
+      "step_s": 0.8271551132202148,
+      "projected_epoch_s": 794.8960638046265,
+      "temp_bytes": 7044137216,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:tss:spatial:170:pooled:fe": {
+      "step_s": 0.48838508129119873,
+      "projected_epoch_s": 469.338063120842,
+      "temp_bytes": 4962305984,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:tss:rtrl:170:pooled:fe:streaming": {
+      "step_s": 266.0827330350876,
+      "projected_epoch_s": 255705.50644671917,
+      "temp_bytes": 174768528,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:tss:spatial:170:pooled:fe:streaming": {
+      "step_s": 194.1544909477234,
+      "projected_epoch_s": 186582.46580076218,
+      "temp_bytes": 173941624,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:transport:online:20:pooled:fe": {
+      "step_s": 2.4630074501037598,
+      "projected_epoch_s": 2366.950159549713,
+      "temp_bytes": 6887424720,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:transport:current:20:pooled:fe": {
+      "step_s": 1.9191445112228394,
+      "projected_epoch_s": 1844.2978752851486,
+      "temp_bytes": 6887424720,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:transport:online:20:pooled:fe:streaming": {
+      "step_s": 3.3538551330566406,
+      "projected_epoch_s": 3223.0547828674316,
+      "temp_bytes": 4260480,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:transport:current:20:pooled:fe:streaming": {
+      "step_s": 3.1294084787368774,
+      "projected_epoch_s": 3007.361548066139,
+      "temp_bytes": 4260480,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:transport:full:20:pooled:fe": {
+      "step_s": 3.150770425796509,
+      "projected_epoch_s": 3027.890379190445,
+      "temp_bytes": 10737678088,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:transport:conventional:20:pooled:fe": {
+      "step_s": 1.2647424936294556,
+      "projected_epoch_s": 1215.4175363779068,
+      "temp_bytes": 9263104944,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:alpha_p_s5:full:pooled:fe": {
+      "step_s": 1.0217375755310059,
+      "projected_epoch_s": 981.8898100852966,
+      "temp_bytes": 6348104128,
+      "finite": true,
+      "peak_memory_bytes": null
+    },
+    "raw:alpha_p_s5:spatial:pooled:fe": {
+      "step_s": 0.7607895135879517,
+      "projected_epoch_s": 731.1187225580215,
+      "temp_bytes": 5040128448,
+      "finite": true,
+      "peak_memory_bytes": null
+    }
+  },
+  "failures": [],
+  "passed": true
+}

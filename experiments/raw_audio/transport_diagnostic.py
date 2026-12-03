@@ -121,13 +121,103 @@ def radius_stats(X, U=20, seed=0, stats_rows=None):
                 first_frame_radius_min=float(r[:, 0].min()))
 
 
+# -- operating-regime horizons (the g5 analysis definition) -----------------------
+
+def operating_horizons(Xin, P, scale, theta, beta, s, tick_s, batch=8):
+    """experiments/transport/analyze_runs.py's impulse definition, unchanged: the
+    clock is driven by the real input sequences Xin (N, T, n); a unit impulse
+    enters the payload (each of the two payload axes, separately) at tick s;
+    the response energy of the line's 24 features is summed over sequences;
+    lag90 / lag99 = number of ticks whose cumulative energy share is < .9 / .99;
+    mean lag = energy-weighted mean. Reported per line, then the median over
+    lines, in ticks and in milliseconds (tick_s seconds per tick)."""
+    U = P.shape[0]
+    b = None if beta is None else jnp.full((U,), beta, jnp.float32)
+    P = jnp.asarray(P, jnp.float32)
+    th = jnp.asarray(theta, jnp.float32)
+
+    def impulse(x):
+        X, Y = TL.project(x, P, "disc", scale)
+        chi = jnp.arctan2(Y[0], X[0])
+        phi = TL.WIND * th + chi
+        ac, as_ = jnp.cos(phi), jnp.sin(phi)
+        T = X.shape[0]
+        e = (jnp.arange(T) == s).astype(x.dtype)[:, None] * jnp.ones((1, U), x.dtype)
+
+        def energy(PX, PY):
+            def body(carry, inp):
+                f, lx, ly = carry
+                xx, yy, px, py = inp
+                f, R, _ = TL.step(f, TL.clock(th, xx, yy, beta=b), ac, as_, px, py, lx, ly, 2)
+                return (f, px, py), (R ** 2).sum(-1)
+            _, E = jax.lax.scan(body, (jnp.zeros((U, 12, 2), x.dtype), PX[0], PY[0]), (X, Y, PX, PY))
+            return E
+        return energy(e, 0 * e) + energy(0 * e, e)
+    f = jax.jit(jax.vmap(impulse))
+    E = 0
+    for i in range(0, Xin.shape[0], batch):
+        E = E + onp.asarray(f(jnp.asarray(Xin[i:i + batch], jnp.float32)), onp.float64).sum(0)
+    E = E[s:]
+    w = E / E.sum(0, keepdims=True)
+    cum = onp.cumsum(w, 0)
+    lag = onp.arange(E.shape[0])[:, None]
+    l90, l99, ml = (cum < .9).sum(0), (cum < .99).sum(0), (w * lag).sum(0)
+    med = lambda v: float(onp.median(v))
+    return dict(beta=beta, tick_ms=1e3 * tick_s, impulse_tick=s, window_ticks=int(E.shape[0]),
+                window_ms=1e3 * tick_s * E.shape[0],
+                lag90=dict(ticks=med(l90), ms=1e3 * tick_s * med(l90)),
+                lag99=dict(ticks=med(l99), ms=1e3 * tick_s * med(l99)),
+                mean_lag=dict(ticks=med(ml), ms=1e3 * tick_s * med(ml)),
+                truncated_lines=int((cum[-1] < .99).sum()),
+                per_line_lag90_ms=[float(1e3 * tick_s * v) for v in l90])
+
+
+def horizons_main(raw_cache, mfcc_cache, rows, betas_raw, out):
+    from s5 import acoustic_frontend as FE
+    U = 20
+    theta = onp.asarray(TL.init_theta(jax.random.PRNGKey(0), U))
+    dm, man = SC.load_splits(mfcc_cache, ("train",))
+    hop = man.get("mfcc", {}).get("hop_length", 100)
+    fps = FS / hop
+    Xm = onp.asarray(dm["train"][0][:rows], onp.float32)
+    Pm = onp.asarray(TM.make_projection("disc", 0, U, Xm.shape[-1], jnp.float32))
+    sm = [float(v) for v in TL.disc_scale(onp.asarray(dm["train"][0][:2000]), Pm)]
+    res = dict(mfcc_frames_per_s=fps, mfcc_hop=hop, rows=rows,
+               theta="initialisation (seed 0); no trained angles exist for raw input",
+               scales="disc scale: MFCC from 2000 training rows, front end from the same "
+                      "`rows` training rows (statistics too)")
+    res["mfcc_beta_1_2"] = operating_horizons(Xm, Pm, sm, theta, .5, 40, 1 / fps)
+    dr, _ = SC.load_splits(raw_cache, ("train",))
+    Xr = onp.asarray(dr["train"][0][:rows], onp.float32)
+    mu, sd = FE.fit_stats(Xr)
+    c = FE.constants(mu, sd)
+    V = onp.asarray(jax.jit(lambda x: FE.run_batch(c, x))(jnp.asarray(Xr)))
+    Pr = onp.asarray(TM.make_projection("disc", 0, U, FE.BANDS, jnp.float32))
+    sr = [float(v) for v in TL.disc_scale(V, Pr)]
+    s_raw = int(round(40 * FS / fps))
+    for bta in betas_raw:
+        res[f"frontend_beta_{bta}"] = operating_horizons(V, Pr, sr, theta, float(eval(bta)),
+                                                         s_raw, 1 / FS)
+    json.dump(res, open(out, "w"), indent=2)
+    return res
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache", required=True)
     ap.add_argument("--mfcc_cache", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--rows", type=int, default=200)
+    ap.add_argument("--horizons", action="store_true",
+                    help="only the operating-regime horizons (g5 definition)")
+    ap.add_argument("--betas", default="1/200")
     a = ap.parse_args(argv)
+    if a.horizons:
+        r = horizons_main(a.cache, a.mfcc_cache, a.rows, a.betas.split(","), a.out)
+        print(json.dumps({k: (v if not isinstance(v, dict) else
+                              {kk: vv for kk, vv in v.items() if kk != "per_line_lag90_ms"})
+                          for k, v in r.items()}, indent=1))
+        return
     jax.config.update("jax_enable_x64", True)
     out = {}
     t0 = time.time()

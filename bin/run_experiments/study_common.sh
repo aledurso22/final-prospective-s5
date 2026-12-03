@@ -44,17 +44,31 @@ group_arms() {   # group_arms NAME -> its arms (empty for an unknown name)
     g4-matched-reference) echo "transport:online:20 tss:rtrl:177 native_s5:spatial@L1 transport:online:12:unit_circle";;
     g5-clock)             echo "transport:online:20:beta=1/2 transport:online:20:beta=1/4 transport:online:20:beta=1/8 transport:online:20:beta=1,1/2,1/4,1/8";;
     raw-pilot)            echo "raw:alpha_p_s5:full:per_step raw:alpha_p_s5:spatial:per_step raw:alpha_p_s5:full:pooled raw:alpha_p_s5:spatial:pooled";;
+    # raw campaign (docs/RAW_AUDIO_CAMPAIGN.md), pooled objective throughout.
+    # ":fe" = the fixed causal front end envelope20 (s5/acoustic_frontend.py);
+    # transport always uses it, at beta = 1/200 (arms.RAW_TRANSPORT_BETA).
+    # raw-c1: transport exact online / current-write-only (front end), TSS-218
+    #   prospective RTRL / spatial-only on the raw sample
+    raw-c1)               echo "raw:transport:online:20:pooled:fe raw:transport:current:20:pooled:fe raw:tss:rtrl:218:pooled raw:tss:spatial:218:pooled";;
+    # raw-c2: full BPTT on the polarized lines (exactness control), the
+    #   conventional two-payload comparator (full BPTT), TSS-170 behind the front end
+    raw-c2)               echo "raw:transport:full:20:pooled:fe raw:transport:conventional:20:pooled:fe raw:tss:rtrl:170:pooled:fe raw:tss:spatial:170:pooled:fe";;
+    # raw-c3: alpha-P S5 64/64/2 behind the identical front end (preprocessing vs
+    #   learning-rule benefit; compare with raw-pilot's pooled arms)
+    raw-c3)               echo "raw:alpha_p_s5:full:pooled:fe raw:alpha_p_s5:spatial:pooled:fe";;
   esac
 }
 group_profile_extra() {   # arms PROFILED (not trained) with a group: costs of other implementations
   case "$1" in
     raw-pilot) echo "raw:alpha_p_s5:spatial:per_step:streaming";;   # the genuinely streaming engine
+    # genuinely streaming execution of the same gradients (front end per tick)
+    raw-c1) echo "raw:transport:online:20:pooled:fe:streaming raw:transport:current:20:pooled:fe:streaming raw:tss:rtrl:218:pooled:streaming raw:tss:spatial:218:pooled:streaming";;
+    raw-c2) echo "raw:tss:rtrl:170:pooled:fe:streaming raw:tss:spatial:170:pooled:fe:streaming";;
   esac
 }
-# raw campaign (docs/RAW_AUDIO_CAMPAIGN.md): TSS 218 on the raw sample, pooled
-# objective; the transport arms are added once the raw-waveform adaptation is
-# approved. Integrated by the gate section "rawcampaign" (with the streaming engines).
-RAW_CAMPAIGN_ARMS="raw:tss:rtrl:218:pooled raw:tss:spatial:218:pooled raw:tss:rtrl:218:pooled:streaming raw:tss:spatial:218:pooled:streaming"
+# every raw-campaign arm and its streaming profile, integrated by the gate
+# section "rawcampaign" (docs/RAW_AUDIO_CAMPAIGN.md)
+RAW_CAMPAIGN_ARMS="$(for g in raw-c1 raw-c2 raw-c3; do group_arms $g; group_profile_extra $g; done | xargs)"
 arm_cache() {   # arm_cache SPEC -> the cache its runner reads
   case "$1" in raw:*) echo "$RAW_DISJOINT";; *) echo "$DISJOINT";; esac
 }

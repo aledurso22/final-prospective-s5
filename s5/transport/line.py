@@ -165,6 +165,45 @@ def run(theta, X, Y, registers=3, frozen=False, beta=None):
     return feat, resp
 
 
+def conventional_step(field, q, px, py, lastx, lasty):
+    """One tick of the CONVENTIONAL two-payload comparator: the two sensor
+    payloads (px, py) are transported as two plain fields through the identical
+    12-cell scheme, clock c(theta, X, Y) and inflow rule as `step`. It equals
+    `step` with the orientation fixed at phi = 0 (a = (1, 0), b = (0, 1)) and
+    WITHOUT the steering-sensitivity coupling am / K of the second register:
+    no polarisation, so theta acts through the clock only. field (..., NC, 2);
+    returns (new field, feature (..., 24) = (h_x, h_y) per cell)."""
+    c, wa, wc = (jnp.asarray(v)[..., None, None] for v in q[:3])
+    bprev = jnp.stack([px, py], -1)
+    bmean = jnp.stack([.5 * (px + lastx), .5 * (py + lasty)], -1)
+    F = field
+    now = F
+    ra = jnp.concatenate([F[..., 1:, :] - F[..., :-1, :], jnp.zeros_like(F[..., :1, :])], -2)
+    prev = _shift_in(bprev, F)
+    lc = prev - now
+    prev_mean = _shift_in(bmean, F)
+    prev_A = _shift_in(jnp.zeros_like(bprev), ra)
+    prev_C = _shift_in(jnp.zeros_like(bprev), lc)
+    new = now + c * (prev_mean - now) + wa * (prev_A - ra) + wc * (prev_C - lc)
+    return new, new.reshape(*new.shape[:-2], FEATURES)
+
+
+def conventional_run(theta, X, Y, beta=None):
+    """Scan the conventional comparator: features (T, U, 24). Plain autodiff of
+    this function is its (full BPTT) gradient."""
+    T, U = X.shape
+    PX, PY = payload(X), payload(Y)
+
+    def body(carry, inp):
+        field, lx, ly = carry
+        x, y, px, py = inp
+        field, f = conventional_step(field, clock(theta, x, y, False, beta), px, py, lx, ly)
+        return (field, px, py), f
+
+    _, feat = jax.lax.scan(body, (jnp.zeros((U, NC, 2), X.dtype), PX[0], PY[0]), (X, Y, PX, PY))
+    return feat
+
+
 def _features_full(theta, X, Y, frozen, beta=None):
     return run(theta, X, Y, registers=2, frozen=frozen, beta=beta)[0]
 

@@ -69,18 +69,20 @@ def dropout_masks(rng, batch, width, rate, dtype=jnp.float32):
 
 # -- transport, exact online rule ------------------------------------------------
 
-def transport_grads(model, params, x, y, masks, label_smoothing):
+def transport_grads(model, params, x, y, masks, label_smoothing, frontend=None):
     """model: the single-sequence TransportClassifier. Returns
     (mean loss, mean grads, (B, C) frame-averaged logits)."""
     P = TM.make_projection(model.input_map, model.projection_seed, model.lines,
                            model.n_in, x.dtype)
+    if frontend is not None and model.readout != "pooled_features":
+        raise ValueError("the streaming front end is implemented for the pooled objective")
     cfg = dict(input_map=model.input_map, disc_scale=model.disc_scale,
                clock_scale=model.clock_scale)
     if model.readout == "pooled_features":
         if model.rule not in STREAMING_RULES_POOLED["transport"]:
             raise ValueError("pooled streaming transport = rule online or current")
         one = lambda xs, ys, m: PO.transport_pooled_grad(params, xs, ys, cfg, P, model.rule,
-                                                         label_smoothing, m)
+                                                         label_smoothing, m, frontend)
         l, g, lg = jax.vmap(one)(x, y, masks)
         return l.mean(), _mean(g), lg
     if model.rule != "online" or model.readout != "per_step":
@@ -93,18 +95,18 @@ def transport_grads(model, params, x, y, masks, label_smoothing):
 
 # -- TSS, forward RTRL -----------------------------------------------------------
 
-def tss_grads(model, params, x, y, masks, label_smoothing):
+def tss_grads(model, params, x, y, masks, label_smoothing, frontend=None):
     rec, post = SR.tss_split(params)
     rec = {k: v.astype(x.dtype) for k, v in rec.items()}
     if model.readout == "pooled_features":
         if model.rule not in STREAMING_RULES_POOLED["tss"]:
             raise ValueError("pooled streaming TSS = rule rtrl or spatial")
         one = lambda xs, ys, m: PO.tss_pooled_grad(rec, post, xs, ys, model.rule,
-                                                   label_smoothing, m)
+                                                   label_smoothing, m, frontend)
         l, gr, gp, lg = jax.vmap(one)(x, y, masks)
         return l.mean(), SR.tss_join(_mean(gr), _mean(gp)), lg
-    if model.rule != "rtrl" or model.readout != "per_step":
-        raise ValueError("streaming TSS = rule rtrl, per_step readout")
+    if model.rule != "rtrl" or model.readout != "per_step" or frontend is not None:
+        raise ValueError("streaming TSS = rule rtrl, per_step readout (no front end)")
 
     def one(xs, ys, m):
         prob = SR.tss_problem(mask=m, smoothing=label_smoothing, with_logits=True,
@@ -210,12 +212,16 @@ def s5_spatial_grads(model, params, x, y, masks, label_smoothing):
     return l.mean(), grads, lg / T
 
 
-def grad_fn(arm, model):
-    """The streaming per-batch gradient of an arm: f(params, x, y, masks, ls)."""
+def grad_fn(arm, model, frontend=None):
+    """The streaming per-batch gradient of an arm: f(params, x, y, masks, ls).
+    frontend: the fixed acoustic front end's constants, run per tick inside the
+    stream (x is then the raw waveform)."""
     if arm == "transport":
-        return lambda p, x, y, m, ls: transport_grads(model, p, x, y, m, ls)
+        return lambda p, x, y, m, ls: transport_grads(model, p, x, y, m, ls, frontend)
     if arm == "tss":
-        return lambda p, x, y, m, ls: tss_grads(model, p, x, y, m, ls)
+        return lambda p, x, y, m, ls: tss_grads(model, p, x, y, m, ls, frontend)
+    if frontend is not None:
+        raise ValueError(f"no streaming front-end implementation for arm {arm!r}")
     if arm in S5_RESPONSES:
         _check_s5(model)
         return lambda p, x, y, m, ls: s5_spatial_grads(model, p, x, y, m, ls)

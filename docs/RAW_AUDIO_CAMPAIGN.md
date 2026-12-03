@@ -1,17 +1,22 @@
-# Raw-waveform campaign: TSS and transport under pooled supervision (preparation)
+# Raw-waveform campaign: TSS and transport under pooled supervision
 
-Status: **proposal + validated gradient machinery; nothing submitted.** The transport adaptation (§3) is a proposal awaiting approval; no transport architecture has been changed. The test split is never read.
+Status: **adaptation implemented and validated at T = 16000 (CPU); nothing submitted.** The fixed causal front end (§3.2) and the conventional two-payload comparator (§3.4) were approved on 2026-12-03 and are implemented. The transport recurrence and its learning rules are unchanged. The test split is never read.
 
 Context: the raw-audio αP-S5 pilot (`docs/RAW_AUDIO_PILOT.md`) shows temporal-credit gaps of 35.29 pp under per-step and 8.89 pp under pooled supervision (seed 0; spatial − full). Pooled supervision gives the strongest αP-S5 results and is the priority objective here.
 
 ## 1. Arms
 
-| family | exact historical credit | truncated / control | conventional |
-|---|---|---|---|
-| TSS, 218 cells, raw sample (n_in = 1), 48,922 params | prospective RTRL (`rtrl`) | spatial-only (`spatial`: one-frame credit) | — |
-| transport, 20 lines (adapted input, §3) | online (exact, w register) | current-write-only (`current`) | full BPTT (`full`) of the identical network |
+All under Rawat's pooled objective, CE(head(mean_t proj(LN(f_t)))). "fe" = the fixed front end envelope20 (§3.2, 0 trainable parameters).
 
-All under Rawat's pooled objective: CE(head(mean_t proj(LN(f_t)))).
+| family | input | params | exact historical credit | truncated control | other |
+|---|---|---|---|---|---|
+| TSS, 218 cells | raw sample (n_in = 1) | 48,922 | prospective RTRL (`rtrl`) | spatial-only (`spatial`) | — |
+| TSS, 170 cells | fe (n_in = 20) | 48,854 | `rtrl` | `spatial` | — |
+| transport, 20 lines, β = 1/200 | fe | 50,974 | exact online (`online`, w register) | current-write-only (`current`) | full BPTT (`full`): exactness control |
+| conventional two-payload transport, 20 lines, β = 1/200 | fe | 50,974 | full BPTT | — | representation comparator (§3.4) |
+| αP-S5 64/64/2 | fe | 50,122 | full BPTT | `spatial` | separates front-end from learning-rule benefit (compare the raw-pilot pooled arms) |
+
+TSS on fe uses 170 cells to stay matched (each cell now reads 20 inputs). αP-S5 on fe has 50,122 parameters (+2.5 % over the raw pilot's 48,906: the encoder is 20 → 64).
 
 ## 2. Exact online gradient of the pooled objective (`s5/pooled_online.py`)
 
@@ -36,13 +41,18 @@ The learning rules are unchanged: the same credit signals, contracted with the e
 | arm | per-step stream | pooled additions | total |
 |---|---|---|---|
 | TSS 218, rtrl | 1,744 | 55,808 Jacobian + 436 + 64 = 56,308 | 58,052 reals (227 KB float32) |
-| transport U20, online | 800 | 1,280 Jacobian + 480 + 64 = 1,824 | 2,624 reals |
+| transport U20, online (fe) | 800 | 1,280 Jacobian + 480 + 64 = 1,824 | 2,624 reals |
+| TSS 170, rtrl (fe) | 7,820 | 456,960 Jacobian + 340 + 64 = 457,364 | 465,184 reals (1.8 MB float32) |
 
-The Jacobian term is D × (number of recurrent parameters). It cannot be smaller in general: g is unknown until the end, and any of its D directions can occur.
+The Jacobian term is D × (number of recurrent parameters). It cannot be smaller in general: g is unknown until the end, and any of its D directions can occur. Behind the front end every TSS cell has 20 input weights, so TSS-170's Jacobian is 8× TSS-218's on the raw sample.
 
-## 3. Transport on raw waveforms: limitations and the proposed minimal adaptation
+With the front end the streams run it per tick inside the sweep (`s5/pooled_online.py`, `frontend=`): 60 state reals, no (T, 20) buffer.
 
-> **Correction (2026-12-03), superseding the clock choice below.** The MFCC cache uses a 100-sample hop at 16 kHz, so its frames run at **160 frames/s**, not 100. The MFCC column and the β = 1/320 derivation below used 100 Hz. Nominal physical-time matching gives β = 1/200. β is re-derived from impulse horizons measured under one consistent definition before it is fixed; see the transport-adaptation section added with the front end.
+## 3. Transport on raw waveforms: limitations and the adopted adaptation
+
+### 3.1 Limitations (measured before the adaptation)
+
+> **Correction (2026-12-03).** The MFCC cache uses a 100-sample hop at 16 kHz, so its frames run at **160 frames/s**, not 100. The MFCC column and the β = 1/320 below used 100 Hz; they are kept as measured. The adopted clock is β = 1/200, verified in §3.3.
 
 Measured with `experiments/raw_audio/transport_diagnostic.py` (200 training clips):
 
@@ -64,82 +74,131 @@ Three limitations, and what each requires:
 2. **Bandwidth.** At that clock the line passes only envelope frequencies (−43 dB at 250 Hz). Fed the waveform it would average speech to nothing. A **rectifying envelope stage before the lines is necessary**; no clock setting avoids it.
 3. **Radius and scalar input.** A scalar sample maps every line onto one fixed axis, the radius median is 0.0033, and steering is inert (±0.17 % clock modulation). The envelope stage gives 20 channels, so the disc geometry is genuinely two-dimensional, with a median radius of 0.24.
 
-**Proposed adaptation (awaiting approval):** a fixed, causal, per-sample acoustic front end shared by all three transport arms. The lines and learning rules are unchanged.
-- 20 band-pass biquads, mel-spaced 100 Hz–7 kHz, then full-wave rectification, a one-pole low-pass (τ = 10 ms) and log(· + 1e-3).
-- Per-band standardisation with training-split statistics; output at every sample (T = 16,000, n_in = 20).
-- Then the unchanged transport block: fixed disc projection (training-max scale), 20 lines, β = 1/320 on every line, the same readout.
-- **Parameters:** 0 trainable. 160 fixed constants (filter coefficients and standardisation).
-- **Gradients:** none into the front end. The lines' inputs carry no parameters, which is exactly the condition of the validated identity ∂R/∂θ = b·w, so online, current and full keep their definitions.
-- **Compute:** about 320 flops per sample (the 20 lines cost about 14k). State: 60 reals per sequence, no time-indexed buffer when streamed.
-- **Precision (measured, prototype + β = 1/320, two real clips, T = 16,000):** online stream vs custom VJP 4.6e-6 and vs full BPTT 3.4e-5 in float32; float32 vs float64 steering 1e-6; steering gradient norm 0.078.
+### 3.2 Adopted: the fixed causal front end `envelope20` (`s5/acoustic_frontend.py`)
 
-Not proposed: a learned front end. Its gradient would need credit through the lines into their inputs, which the validated rules do not provide, so it would change the learning mechanism.
+Approved 2026-12-03 and shared by every front-end arm (transport, TSS-170, αP-S5). The lines and the learning rules are unchanged.
+- Per sample: 20 RBJ band-pass biquads (transposed direct form II), mel-spaced 100 Hz–7 kHz, 0 dB peak; full-wave rectification; one-pole low-pass (τ = 10 ms); log(· + 1e-3); per-band standardisation.
+- Standardisation statistics: every sample of the **training split**, float64 accumulation, computed by the runner at start-up and recorded in the run metadata (`frontend`). Validation and test never enter them.
+- Output at every sample: T = 16,000, n_in = 20. Then the unchanged learner (transport: fixed disc projection with training-max scale, 20 lines).
+- **Parameters:** 0 trainable; 141 fixed constants (100 filter coefficients, k, 20 means, 20 stds).
+- **Gradients:** none into the front end (`stop_gradient`). For transport the lines' inputs carry no parameters, which is exactly the condition of the validated identity ∂R/∂θ = b·w, so online, current and full keep their definitions.
+- **Compute:** 320 flops per sample. **Streaming state:** 60 reals per sequence (z1, z2, envelope per band).
+- One per-sample function (`step`) defines it. The accelerated path scans it over the whole clip before the learner; the streaming engines call it tick by tick. Both execute the same arithmetic (equal within the float tolerance; `tests/test_raw_campaign.py`).
+- Checked against `scipy.signal.lfilter`: 1.6e-14 (float64), 8.8e-6 (float32); causal (perturbing sample t leaves outputs before t unchanged).
+- Not adopted: a learned front end. Its gradient would need credit through the lines into their inputs, which the validated rules do not provide.
+
+### 3.3 Clock: β = 1/200, verified
+
+Nominal physical-time matching: the g5-selected β = 1/2 at 160 MFCC frames/s is 1/2 × 160/16000 = 1/200 per raw sample. Verified with one impulse definition for both inputs: `transport_diagnostic.py --horizons`, replicating the g5 operating-regime analysis (unit impulse on the projected input at the operating point of real training clips; lags at which 90 % / 99 % of the response energy has arrived; mean lag), 64 training rows, θ at initialisation:
+
+| | MFCC, β = 1/2, 160 frames/s | front end, β = 1/200, 16 kHz | difference |
+|---|---|---|---|
+| lag90 | 193.75 ms | 200.6 ms | +3.5 % |
+| lag99 | 243.75 ms | 261.4 ms | +7 % |
+| mean lag | 95.1 ms | 96.1 ms | +1.1 % |
+| per-line lag90 range | 193.75–200 ms | 193.75–220.4 ms | |
+
+No sweep. β = 1/200 is fixed on every line (`experiments/transport/arms.py::RAW_TRANSPORT_BETA`; evidence `docs/evidence/raw_audio/campaign/horizons.json`).
+
+### 3.4 The conventional two-payload comparator (`s5/transport/line.py::conventional_step`)
+
+Full BPTT on the polarized lines is an exactness control (it must equal exact online), not a representation comparator. The comparator keeps everything except polarisation:
+- The two sensor payloads (p_x, p_y) are transported as two plain fields through the identical 12-cell scheme, with the same clock c(θ, X, Y), inflow rule and β.
+- Equivalently: the polarized step with the orientation fixed at φ = 0 (a = (1, 0), b = (0, 1)) and **without** the steering-sensitivity coupling am/K of the second register. θ then acts only through the clock.
+- Same 24 features per line, same readout, same 50,974 parameters. Trained with full BPTT (autodiff of `conventional_run`); it has no online rule.
+- Checked: equal to the polarized forward at φ = 0 with the coupling removed (`tests/test_raw_campaign.py`); finite differences 1.8e-9 / 9.5e-10 at T = 16000; its steering gradient differs from the polarized full gradient by 0.81 (relative), so the representations are genuinely distinct.
 
 ## 4. Validation at T = 16000 (`experiments/raw_audio/campaign_check.py`)
 
-Two real training sequences, production sizes, CPU. Tolerances are the existing suites': 1e-10 float64 and 3e-3 float32 for equal implementations, 1e-6 for finite differences.
+Two real training sequences at production sizes, run on CPU. The front-end constants (statistics and disc scale) come from the first 256 training rows and are shared by both precisions through the float32 state file. Tolerances are the existing suites': 1e-10 float64 and 3e-3 float32 for equal implementations, 1e-6 for finite differences, 3e-3 for float32 against float64. Every check passes in both precisions (`docs/evidence/raw_audio/campaign/campaign_check_{x32,x64}.json`).
 
-| check | float64 | float32 |
-|---|---|---|
-| TSS rtrl/pooled: stream vs reverse | 2.8e-14 | 3.2e-6 |
-| TSS spatial/pooled: stream vs reverse | 8.2e-15 | 3.7e-6 |
-| TSS rtrl/per_step: stream vs reverse | 7.2e-15 | 4.3e-6 |
-| TSS parallel vs sequential scan (three configurations) | ≤ 2.5e-14 | ≤ 4.6e-6 |
-| TSS rtrl finite differences, pooled / per_step | 5.7e-9, 6.6e-10 / 4.3e-10, 1.7e-9 | — |
-| TSS float32 vs float64 (reverse / stream) | — | ≤ 8.8e-6 / ≤ 1.1e-5 |
-| TSS spatial differs from rtrl | 0.80 | 0.80 |
-| transport online/pooled: stream vs custom VJP | 8.1e-15 | 3.5e-6 |
-| transport online/pooled: stream vs full BPTT | 2.1e-12 | 2.1e-3 (BPTT's float32 rounding: full BPTT vs float64 is 2.05e-3; the stream is 3.6e-6) |
-| transport current/pooled: stream vs custom VJP | 8.1e-15 | 5.6e-6 |
-| transport full/pooled: finite differences | 2.0e-9, 1.1e-8 | — |
+| check | float64 | float32 | float32 vs float64 |
+|---|---|---|---|
+| parameter counts (48,922 / 48,854 / 50,974 / 50,974) | equal | equal | |
+| TSS-218 raw, rtrl/pooled: stream vs reverse | 2.8e-14 | 3.2e-6 | 8.8e-6 / 1.1e-5 |
+| TSS-218 raw, spatial/pooled: stream vs reverse | 8.2e-15 | 3.7e-6 | 2.7e-6 / 4.2e-6 |
+| TSS-218 raw, rtrl/per_step: stream vs reverse | 7.1e-15 | 4.3e-6 | 2.7e-6 / 4.3e-6 |
+| TSS-218 parallel vs sequential scan | ≤ 2.5e-14 | ≤ 4.6e-6 | |
+| TSS-218 rtrl finite differences, pooled / per_step | 5.7e-9, 6.6e-10 / 4.3e-10, 1.7e-9 | | |
+| TSS-170 fe, rtrl/pooled: stream vs reverse | 2.8e-13 | 2.6e-4 | 2.6e-4 / 1.8e-5 |
+| TSS-170 fe, spatial/pooled: stream vs reverse | 4.7e-13 | 1.8e-4 | 1.8e-4 / 6.6e-5 |
+| TSS-170 fe, parallel vs sequential scan | ≤ 9.9e-13 | ≤ 3.8e-4 | |
+| TSS-170 fe, rtrl finite differences | 4.0e-10, 4.5e-9 | | |
+| TSS spatial differs from rtrl (relative) | 0.80 raw / 0.70 fe | | |
+| transport fe online: stream (front end per tick) vs custom VJP | 5.2e-15 | 3.3e-6 | 3.5e-6 / 1.8e-6 |
+| transport fe online: stream vs full BPTT | 3.3e-13 | 1.9e-4 | |
+| transport fe current: stream vs custom VJP | 5.8e-15 | 3.3e-6 | 3.7e-6 / 1.4e-6 |
+| transport fe full: finite differences | 1.4e-9, 7.7e-10 | | 1.9e-4 |
+| conventional fe full: finite differences | 1.8e-9, 9.5e-10 | | 2.1e-6 |
 
-The transport rows use the current scalar disc map as an algorithm check of the pooled streams, not a training configuration.
+The float32 vs float64 column gives reverse / stream. Where one figure is listed, the row has a single implementation.
 
-The float32 full-BPTT transport gradient at T = 16,000 on the scalar map (2.05e-3 from float64) is within the 3e-3 tolerance but close to it; with the front end and β = 1/320 it is 3.3e-5.
+- The float32 differences up to 2.6e-4 are reverse-mode rounding behind the front end: the parallel scan (TSS-170) and BPTT (transport full) against float64. The streams themselves are within 7e-5 of float64.
+- Current-write-only's steering gradient differs from the exact one by 0.999 (relative). The truncated control removes almost all of the historical credit for θ.
+- The steering gradient norm at initialisation with the front end is 0.018 (exact). On the raw scalar map it was inert (§3.1).
 
-Pre-existing float64 failure, now located: `s5/rawat_s5.py::diagonal_scan_drive` forms `a_bar * np.ones((L, P))`. Under x64, `np.ones` is float64, so float32 parameters give complex128 coefficients against a complex64 drive. It fires only when float32 parameters meet float64 mode. The campaign check initialises at the run precision. The shared kernel is unchanged.
+Pre-existing float64 failure, fixed in 64fc98a: `s5/rawat_s5.py::diagonal_scan_drive` formed `a_bar * np.ones((L, P))`, float64 under x64. It now builds its ones in `a_bar`'s real precision. Float32 is bit-identical.
 
-## 5. Memory and runtime
+## 5. Memory, storage and runtime
 
-XLA plan of the runner's compiled training step on the CPU backend, raw input (n_in = 1), measured with `campaign_check.py` (`docs/evidence/raw_audio/campaign/`; transport on the scalar map, so the front end's cost is not included):
+XLA plan of the runner's compiled training step (batch 32) on the CPU backend, every executed implementation, front end included (`campaign_check.py`; `docs/evidence/raw_audio/campaign/campaign_check_x32_memory.json`, `_runtime.json`). Logical storage is per sequence in real scalars, from `rawat_benchmark.executed_storage`:
+- **state**: the recurrent state for the accelerated path; the stream's whole persistent state for the streaming path (recurrent + credit + pooled accumulators: Jacobian, feature sum, projection sum).
+- **time-indexed**: the lower bound reverse mode must keep.
+- **input held**: the clip the step receives (16,000).
+- **fe state**: the front end's filter/envelope state.
+- **fe buffer**: the accelerated path's front-end output for the whole clip, 20 × T.
 
-| implementation (batch 32) | temp T=161 | T=1600 | T=16000 | growth B/step/seq | CPU step s, T=16000 |
-|---|---|---|---|---|---|
-| tss/rtrl/pooled_features/reverse | 78.8 MiB | 848.8 MiB | 8.32 GiB | 17449 | 1.02 |
-| tss/spatial/pooled_features/reverse | 60.0 MiB | 597.1 MiB | 5.83 GiB | 12228 | 0.58 |
-| tss/rtrl/pooled_features/streaming | 14.1 MiB | 14.3 MiB | 16.1 MiB | 4 | 22.49 |
-| tss/spatial/pooled_features/streaming | 17.3 MiB | 17.4 MiB | 19.2 MiB | 4 | 22.72 |
-| tss/rtrl/per_step/streaming | 6.2 MiB | 6.4 MiB | 9.7 MiB | 8 | 2.20 |
-| transport/full/pooled_features/reverse | 103.0 MiB | 1.00 GiB | 10.00 GiB | 20972 | 3.04 |
-| transport/online/pooled_features/reverse | 66.1 MiB | 656.8 MiB | 6.41 GiB | 13452 | 2.27 |
-| transport/online/pooled_features/streaming | 1.0 MiB | 1.1 MiB | 4.1 MiB | 7 | 2.74 |
-| transport/current/pooled_features/streaming | 0.7 MiB | 0.9 MiB | 4.1 MiB | 7 | 2.81 |
+| implementation | path | temp T=161 | T=1600 | T=16000 | growth B/step/seq | state | time-indexed | input held | fe state | fe buffer | CPU step s, T=16000 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `raw:tss:rtrl:218:pooled` | accelerated | 78.8 MiB | 848.8 MiB | 8.32 GiB | 17449 | 436 | 6,976,000 | 16,000 | 0 | 0 | 1.00 |
+| `raw:tss:spatial:218:pooled` | accelerated | 60.0 MiB | 597.1 MiB | 5.83 GiB | 12228 | 436 | 6,976,000 | 16,000 | 0 | 0 | 0.57 |
+| `raw:tss:rtrl:218:pooled:streaming` | streaming | 14.1 MiB | 14.3 MiB | 16.1 MiB | 4 | 58,052 | 0 | 16,000 | 0 | 0 | 21.94 |
+| `raw:tss:spatial:218:pooled:streaming` | streaming | 17.3 MiB | 17.4 MiB | 19.2 MiB | 4 | 58,052 | 0 | 16,000 | 0 | 0 | 22.12 |
+| `raw:tss:rtrl:218:per_step:streaming` | streaming | 6.2 MiB | 6.4 MiB | 9.7 MiB | 8 | 1,744 | 0 | 16,000 | 0 | 0 | 2.18 |
+| `raw:tss:rtrl:170:pooled:fe` | accelerated | 62.2 MiB | 669.6 MiB | 6.56 GiB | 13763 | 340 | 5,440,000 | 16,000 | 0 | 320,000 | 0.83 |
+| `raw:tss:spatial:170:pooled:fe` | accelerated | 47.6 MiB | 473.2 MiB | 4.62 GiB | 9692 | 340 | 5,440,000 | 16,000 | 0 | 320,000 | 0.49 |
+| `raw:tss:rtrl:170:pooled:fe:streaming` | streaming | 164.7 MiB | 164.9 MiB | 166.7 MiB | 4 | 465,184 | 0 | 16,000 | 60 | 0 | 266.08 |
+| `raw:tss:spatial:170:pooled:fe:streaming` | streaming | 164.0 MiB | 164.1 MiB | 165.9 MiB | 4 | 465,184 | 0 | 16,000 | 60 | 0 | 194.15 |
+| `raw:transport:online:20:pooled:fe` | accelerated | 66.1 MiB | 656.8 MiB | 6.41 GiB | 13452 | 560 | 7,680,000 | 16,000 | 0 | 320,000 | 2.46 |
+| `raw:transport:current:20:pooled:fe` | accelerated | 66.1 MiB | 656.8 MiB | 6.41 GiB | 13452 | 560 | 7,680,000 | 16,000 | 0 | 320,000 | 1.92 |
+| `raw:transport:online:20:pooled:fe:streaming` | streaming | 1.0 MiB | 1.1 MiB | 4.1 MiB | 7 | 2,624 | 0 | 16,000 | 60 | 0 | 3.35 |
+| `raw:transport:current:20:pooled:fe:streaming` | streaming | 0.7 MiB | 0.9 MiB | 4.1 MiB | 7 | 2,384 | 0 | 16,000 | 60 | 0 | 3.13 |
+| `raw:transport:full:20:pooled:fe` | accelerated | 103.0 MiB | 1.00 GiB | 10.00 GiB | 20972 | 560 | 7,680,480 | 16,000 | 0 | 320,000 | 3.15 |
+| `raw:transport:conventional:20:pooled:fe` | accelerated | 88.9 MiB | 883.4 MiB | 8.63 GiB | 18092 | 560 | 7,680,480 | 16,000 | 0 | 320,000 | 1.26 |
+| `raw:alpha_p_s5:full:pooled:fe` | accelerated | 58.8 MiB | 604.5 MiB | 5.91 GiB | 12401 | 256 | 4,096,000 | 16,000 | 0 | 320,000 | 1.02 |
+| `raw:alpha_p_s5:spatial:pooled:fe` | accelerated | 48.4 MiB | 480.7 MiB | 4.69 GiB | 9844 | 256 | 4,096,000 | 16,000 | 0 | 320,000 | 0.76 |
 
-- **Streaming implementations hold no time-indexed buffer.** Their growth of 4–8 B per step per sequence is the input itself. The transport pooled stream projects each frame inside the sweep: an earlier version that projected the whole sequence first grew by 480 B per step per sequence.
-- The pooled TSS stream is about 10× slower per CPU step than the per-step stream: per frame it updates 55,808 Jacobian accumulators, against 1,744 sensitivities. On the GPU this work is parallel over the batch; the gate and profile measure it.
-- **Proposed training implementations (fastest validated, as in the pilot):**
-  - TSS rtrl and spatial: reverse mode over the parallel scan (8.3 / 5.8 GiB).
-  - transport online and current: their custom VJP (6.4 GiB).
-  - transport full: BPTT (10.0 GiB).
-  - The genuinely streaming pooled engines are profiled separately for the online cost claims.
-- Each arm fits a 24 GB GPU on its own; the front-end inputs add 41 MB per batch when computed on the fly.
-- The runtime file for the full set predates the per-tick projection; its two transport streaming rows are replaced by the later measurement in `campaign_check_x32.json`.
+**Accelerated training vs genuine streaming execution.**
+- The accelerated implementations (reverse mode over a parallel scan, the custom VJP of the online/current rules, BPTT) are what trains. They are the fastest validated ones, and their gradients equal the streams' (§4). They keep time-indexed state and the whole front-end output, so they are not online algorithms.
+- The streaming implementations are the online algorithms. Per tick they read one sample, advance the front end (60 reals), the learner and the pooled accumulators, and keep nothing indexed by time: their growth of 4–7 B per step per sequence is the input clip itself. A deployment reading one sample at a time would hold 1 input real instead of 16,000.
+- They are profiled with the groups, not trained.
 
-## 6. Four-GPU groups (to be fixed after §3 is approved)
+Notes:
+- Transport streaming with the front end holds 2,624 + 60 reals per sequence (online) against about 8 M for the custom VJP.
+- TSS-170 behind the front end is the expensive stream: 465,184 reals per sequence (1.8 MB) and 194–266 s per CPU step, because the pooled Jacobian covers 20 input weights per cell. TSS-218 on the raw sample needs 58,052 reals and 22 s. The GPU profile measures it in the gate.
+- Every accelerated arm fits a 24 GB GPU (largest: transport full BPTT, 10.0 GiB at batch 32).
+- The front end adds 41 MB per batch to the accelerated path. The parameter-free front end is computed on the fly; no precomputed feature cache exists, so the test split stays unopened.
 
-Pooled objective, one seed per group, one arm per GPU:
-- `raw-c1`: transport online, transport full, transport current, TSS rtrl.
-- `raw-c2`: TSS spatial (+ optional per-step anchors).
+## 6. Four-GPU groups (`bin/run_experiments/study_common.sh`)
+
+Pooled objective, one seed per group, one arm per GPU, training with the accelerated implementation (§5):
+- **`raw-c1`** (first): transport exact online (fe), transport current-write-only (fe), TSS-218 rtrl (raw), TSS-218 spatial (raw). Profiled with it: the four genuinely streaming engines.
+- **`raw-c2`**: transport full BPTT (fe, exactness control), conventional two-payload transport (fe, full BPTT), TSS-170 rtrl (fe), TSS-170 spatial (fe). Profiled: the two TSS-170 streams.
+- **`raw-c3`**: αP-S5 64/64/2 full and spatial behind the front end. Compare with the raw-pilot pooled arms to separate the front-end benefit from the learning-rule benefit.
 
 Seeds 0, then 1 and 2.
 
 ## 7. Gate and submission
 
-- Gate section `rawcampaign` (`bin/run_experiments/study_gate.sh`; requested for `raw-c*` groups by `slurm/submit_group.sh`):
+- Gate section `rawcampaign` (`bin/run_experiments/study_gate.sh`), requested for `raw-c*` groups by `slurm/submit_group.sh`. `raw-c3` also runs section `raw`, because training raw S5 arms requires the pilot checks.
   - `campaign_check` x32 (gradients, memory, runtime) and x64 (gradients), on the GPU;
-  - integration of `RAW_CAMPAIGN_ARMS` (TSS rtrl/spatial pooled, reverse and streaming).
-- `tests/test_pooled_online.py` joins the exactness set (float64 and float32).
+  - integration of `RAW_CAMPAIGN_ARMS`: every arm of raw-c1–c3 and their streaming profiles (16 configurations).
+- `tests/test_pooled_online.py` and `tests/test_raw_campaign.py` are in the exactness set (float64 and float32).
+- `s5/acoustic_frontend.py` is a shared numerical kernel (`experiments/validation/policy.py`): changing it forces the full gate.
 - Training of `raw:tss:*` / `raw:transport:*` arms refuses without PASS `raw-campaign-check-x32/x64`.
-- Steps are reused across commits only under `docs/VALIDATION_PIPELINE.md`. This commit changes kernels (`s5/pooled_online.py`, `s5/streaming_training.py`, the runner's model and step functions), so its first gate is full.
+- This commit changes kernels (`s5/pooled_online.py`, `s5/streaming_training.py`, `s5/transport/*`, the runner's model and step functions, the new front end), so its first gate is full.
 
-Float64 note: `tests/test_raw_audio_pilot.py` now integrates a raw TSS arm through the runner. Under `JAX_ENABLE_X64=1` this hits the pre-existing `diagonal_scan_drive` dtype promotion (§4), like the two older TSS tests. The file is gated in float32 only, where it passes. **Fixed in the following commit**: `diagonal_scan_drive` now builds its ones in `a_bar`'s real precision. With it, all suites pass in float64 (226 passed). Float32 is bit-identical: loss, gradient norm and temp bytes of eight MFCC and raw arms, and every T = 16000 float32 campaign gradient number.
+Regression (CPU, before commit):
+- Full `tests/` in float32: the same 174 failures/errors as at 64fc98a. All are in other studies' suites that need their own run artifacts; none involves a changed file. Passes go from 1,249 to 1,260.
+- Float64: the exact set plus `test_raw_campaign`, `test_validation_ledger` and `test_raw_audio_pilot` — 203 passed, 12 skipped.
+- Bit-identical to 64fc98a (loss, gradient norm, compiled temp bytes; integration step): alpha_p_s5 full/spatial, native_s5 full, tss rtrl:177 / spatial:109, transport online:20, full:12, current:12, online:20 β = 1/2, raw tss rtrl:218 pooled, raw tss spatial:218 pooled streaming, raw αP-S5 full pooled and spatial per_step.

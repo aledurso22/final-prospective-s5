@@ -52,6 +52,18 @@ from s5.transport import line as TL
 EPS = 1e-6
 
 
+def _source(x, frontend):
+    """Per-tick input of the learner: the frame itself, or (frontend = the fixed
+    acoustic front end's constants) its 20 band envelopes, computed sample by
+    sample inside the sweep (state 60 reals; no (T, 20) buffer).
+    Returns (carry0, f(carry, x_t) -> (carry, input_t))."""
+    if frontend is None:
+        return jnp.zeros((), x.dtype), lambda c, xt: (c, xt)
+    from s5 import acoustic_frontend as FE
+    return (FE.init_state((), x.dtype),
+            lambda c, xt: FE.step(frontend, c, xt.reshape(())))
+
+
 def ln_frame(hp, f):
     """xhat, sigma, z for one frame (the readout's LayerNorm + projection)."""
     mu = f.mean()
@@ -111,7 +123,7 @@ def _prep(hp):
 # -- transport ---------------------------------------------------------------------
 
 def transport_pooled_grad(params, x, y, cfg, P, rule="online", label_smoothing=0.1,
-                          dropout_mask=None):
+                          dropout_mask=None, frontend=None):
     """Loss, exact gradient (rule online) or the current-write-only control
     gradient (rule current) of ONE sequence under the pooled objective, and the
     sequence's logits. One forward sweep; nothing indexed by time is stored."""
@@ -129,7 +141,8 @@ def transport_pooled_grad(params, x, y, cfg, P, rule="online", label_smoothing=0
     T = x.shape[0]
     U = P.shape[0]
     Fdim = U * TL.FEATURES
-    X0, Y0 = proj(x[0])
+    src0, src = _source(x, frontend)
+    X0, Y0 = proj(src(src0, x[0])[1])
     chi = jnp.arctan2(Y0, X0)
     phi = TL.WIND * theta + chi
     ac, as_ = jnp.cos(phi), jnp.sin(phi)
@@ -140,8 +153,9 @@ def transport_pooled_grad(params, x, y, cfg, P, rule="online", label_smoothing=0
     Ks_g = Ks.reshape(U, TL.FEATURES, D)
 
     def tick(carry, xt):
-        field, lx, ly, acc = carry
-        xx, yy = proj(xt)
+        field, lx, ly, sc, acc = carry
+        sc, vt = src(sc, xt)
+        xx, yy = proj(vt)
         px, py = TL.payload(xx), TL.payload(yy)
         field, f, r = TL.step(field, TL.clock(theta, xx, yy, beta=beta), ac, as_, px, py,
                               lx, ly, registers)
@@ -151,12 +165,13 @@ def transport_pooled_grad(params, x, y, cfg, P, rule="online", label_smoothing=0
         lead, sv, xv = contract(Ks_g, xhat.reshape(U, TL.FEATURES), r.reshape(U, TL.FEATURES))
         J = _finish(lead, sv, xv, colmean, w, sigma, Fdim)            # (U, D)
         acc = dict(J=acc["J"] + J, xhat=acc["xhat"] + xhat, z=acc["z"] + z)
-        return (field, px, py, acc), None
+        return (field, px, py, sc, acc), None
 
     acc0 = dict(J=jnp.zeros((U, D), x.dtype), xhat=jnp.zeros((Fdim,), x.dtype),
                 z=jnp.zeros((D,), x.dtype))
     field0 = jnp.zeros((U, TL.NC, registers), x.dtype)
-    (_, _, _, acc), _ = jax.lax.scan(tick, (field0, TL.payload(X0), TL.payload(Y0), acc0), x)
+    (_, _, _, _, acc), _ = jax.lax.scan(
+        tick, (field0, TL.payload(X0), TL.payload(Y0), src0, acc0), x)
     loss, logits, g_mlp, g = pooled_tail(hp, acc["z"] / T, dropout_mask, y, label_smoothing)
     grads = readout_grads(hp, g, acc["xhat"] / T, g_mlp)
     grads["steering"] = (acc["J"] / T) @ g
@@ -165,7 +180,8 @@ def transport_pooled_grad(params, x, y, cfg, P, rule="online", label_smoothing=0
 
 # -- TSS ---------------------------------------------------------------------------
 
-def tss_pooled_grad(rec, post, x, y, rule="rtrl", label_smoothing=0.1, dropout_mask=None):
+def tss_pooled_grad(rec, post, x, y, rule="rtrl", label_smoothing=0.1, dropout_mask=None,
+                    frontend=None):
     """Loss, gradient and logits of ONE sequence of the TSS layer under the
     pooled objective. rule rtrl: exact (forward sensitivities through the
     recurrence); rule spatial: the one-frame truncation (TSS spatial-only).
@@ -190,9 +206,12 @@ def tss_pooled_grad(rec, post, x, y, rule="rtrl", label_smoothing=0.1, dropout_m
     Ks_g = Ks.reshape(Pn, 2, D)
     exact = rule == "rtrl"
 
+    src0, src = _source(x, frontend)
+
     def tick(carry, xt):
-        s, q, sig, acc = carry
-        zin = xt.astype(cdt)
+        s, q, sig, sc, acc = carry
+        sc, vt = src(sc, xt)
+        zin = vt.astype(cdt)
         if exact:
             sig = {k: A * sig[k] + dA[k] * s + dB[k] @ zin for k in pole_keys}
             q = A[:, None] * q + zin[None, :]
@@ -216,13 +235,13 @@ def tss_pooled_grad(rec, post, x, y, rule="rtrl", label_smoothing=0.1, dropout_m
                      colmean, w, sigma, Fdim)                                         # (n, 2, P, D)
         acc = dict(Jp=acc["Jp"] + Jp, Jw=acc["Jw"] + Jw,
                    xhat=acc["xhat"] + xhat, z=acc["z"] + z)
-        return (s, q, sig, acc), None
+        return (s, q, sig, sc, acc), None
 
     acc0 = dict(Jp=jnp.zeros((2, Pn, D), rdt), Jw=jnp.zeros((n, 2, Pn, D), rdt),
                 xhat=jnp.zeros((Fdim,), rdt), z=jnp.zeros((D,), rdt))
     carry0 = (jnp.zeros((Pn,), cdt), jnp.zeros((Pn, n), cdt),
-              {k: jnp.zeros((Pn,), cdt) for k in pole_keys}, acc0)
-    (_, _, _, acc), _ = jax.lax.scan(tick, carry0, x)
+              {k: jnp.zeros((Pn,), cdt) for k in pole_keys}, src0, acc0)
+    (_, _, _, _, acc), _ = jax.lax.scan(tick, carry0, x)
     T = x.shape[0]
     loss, logits, g_mlp, g = pooled_tail(post, acc["z"] / T, dropout_mask, y, label_smoothing)
     g_post = readout_grads(post, g, acc["xhat"] / T, g_mlp)

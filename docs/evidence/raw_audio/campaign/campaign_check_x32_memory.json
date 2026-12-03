@@ -1,0 +1,585 @@
+{
+  "backend": "cpu",
+  "x64": false,
+  "tolerances": {
+    "equal": 0.003,
+    "finite_differences": 1e-06,
+    "float32_vs_float64": 0.003
+  },
+  "frontend": {
+    "name": "envelope20",
+    "fs": 16000.0,
+    "bands": 20,
+    "f_lo": 100.0,
+    "f_hi": 7000.0,
+    "tau_s": 0.01,
+    "floor": 0.001,
+    "centres_hz": [
+      99.99999999999996,
+      201.2554844777668,
+      315.32681037656766,
+      443.83607048649895,
+      588.6106648368182,
+      751.7092863009046,
+      935.4511951824936,
+      1142.4491990674264,
+      1375.646806913983,
+      1638.3600857124895,
+      1934.3248149153521,
+      2267.7496091729236,
+      2643.375764779808,
+      3066.5446808473125,
+      3543.2738139302496,
+      4080.3422461819105,
+      4685.387083815268,
+      5367.012056655294,
+      6134.909863066651,
+      7000.000000000001
+    ],
+    "Q": [
+      1.04638094404226,
+      1.869302611465867,
+      2.5997695492846806,
+      3.2481689879784357,
+      3.823721159242697,
+      4.334610407565231,
+      4.788101571499569,
+      5.190643289575989,
+      5.54795969985862,
+      5.865131837115287,
+      6.1466698850666575,
+      6.3965773111408515,
+      6.618407795728918,
+      6.8153157654743595,
+      6.9901012491794905,
+      7.1452496941791015,
+      7.28296730936968,
+      7.4052124374714925,
+      7.513723402637071,
+      7.610043229398251
+    ],
+    "k": 0.006230509376605298,
+    "trainable_parameters": 0,
+    "fixed_constants": 141,
+    "streaming_state_per_sequence": 60,
+    "flops_per_sample": 320,
+    "definition": "20 RBJ band-pass biquads (DF2T) -> |.| -> one-pole low-pass (tau 10 ms) -> log(. + 1e-3) -> training-split standardisation"
+  },
+  "transport": {
+    "lines": 20,
+    "beta": "1/200",
+    "input_map": "disc"
+  },
+  "test_array_absent": true,
+  "params": {
+    "counts": {
+      "tss/raw/218": 48922,
+      "tss/fe/170": 48854,
+      "transport/fe": 50974,
+      "transport/fe/conventional": 50974
+    },
+    "expected": {
+      "tss/raw/218": 48922,
+      "tss/fe/170": 48854,
+      "transport/fe": 50974,
+      "transport/fe/conventional": 50974
+    },
+    "ok": true
+  },
+  "memory": {
+    "raw:tss:rtrl:218:pooled": {
+      "161": {
+        "temp_bytes": 82604160,
+        "compile_s": 0.852294921875
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 436,
+        "credit": 0,
+        "time_indexed": 6976000,
+        "implementation": "reverse",
+        "note": "reverse mode keeps the state of every frame (lower bound)",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 0
+      },
+      "1600": {
+        "temp_bytes": 890049600,
+        "compile_s": 1.5409870147705078
+      },
+      "16000": {
+        "temp_bytes": 8930375232,
+        "compile_s": 1.3746602535247803
+      },
+      "temp_bytes_per_step_per_sequence": 17448.623333333333
+    },
+    "raw:tss:spatial:218:pooled": {
+      "161": {
+        "temp_bytes": 62939136,
+        "compile_s": 0.37970995903015137
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 436,
+        "credit": 0,
+        "time_indexed": 6976000,
+        "implementation": "reverse",
+        "note": "reverse mode keeps the state of every frame (lower bound)",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 0
+      },
+      "1600": {
+        "temp_bytes": 626075904,
+        "compile_s": 0.5999441146850586
+      },
+      "16000": {
+        "temp_bytes": 6260738304,
+        "compile_s": 0.4091951847076416
+      },
+      "temp_bytes_per_step_per_sequence": 12228.0
+    },
+    "raw:tss:rtrl:218:pooled:streaming": {
+      "161": {
+        "temp_bytes": 14812160,
+        "compile_s": 0.38076019287109375
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 436,
+        "credit": 1308,
+        "total": 58052,
+        "time_indexed": 0,
+        "pooled_objective": {
+          "jacobian_accumulators": 55808,
+          "feature_sum": 436,
+          "projection_sum": 64,
+          "total": 56308
+        },
+        "implementation": "streaming",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 0
+      },
+      "1600": {
+        "temp_bytes": 14996352,
+        "compile_s": 0.32671499252319336
+      },
+      "16000": {
+        "temp_bytes": 16839552,
+        "compile_s": 0.37697505950927734
+      },
+      "temp_bytes_per_step_per_sequence": 4.0
+    },
+    "raw:tss:spatial:218:pooled:streaming": {
+      "161": {
+        "temp_bytes": 18104808,
+        "compile_s": 0.3256258964538574
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 436,
+        "credit": 1308,
+        "total": 58052,
+        "time_indexed": 0,
+        "pooled_objective": {
+          "jacobian_accumulators": 55808,
+          "feature_sum": 436,
+          "projection_sum": 64,
+          "total": 56308
+        },
+        "note": "spatial: the traces hold one-frame sensitivities only",
+        "implementation": "streaming",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 0
+      },
+      "1600": {
+        "temp_bytes": 18289000,
+        "compile_s": 0.28053903579711914
+      },
+      "16000": {
+        "temp_bytes": 20132200,
+        "compile_s": 0.2896299362182617
+      },
+      "temp_bytes_per_step_per_sequence": 4.0
+    },
+    "raw:tss:rtrl:218:per_step:streaming": {
+      "161": {
+        "temp_bytes": 6535024,
+        "compile_s": 0.2478349208831787
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 436,
+        "credit": 1308,
+        "total": 1744,
+        "time_indexed": 0,
+        "implementation": "streaming",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 0
+      },
+      "1600": {
+        "temp_bytes": 6719216,
+        "compile_s": 0.37526822090148926
+      },
+      "16000": {
+        "temp_bytes": 10213616,
+        "compile_s": 0.24062681198120117
+      },
+      "temp_bytes_per_step_per_sequence": 7.583333333333333
+    },
+    "raw:tss:rtrl:170:pooled:fe": {
+      "161": {
+        "temp_bytes": 65193856,
+        "compile_s": 0.6535811424255371
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 340,
+        "credit": 0,
+        "time_indexed": 5440000,
+        "implementation": "reverse",
+        "note": "reverse mode keeps the state of every frame (lower bound)",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 320000,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 702086272,
+        "compile_s": 0.5304093360900879
+      },
+      "16000": {
+        "temp_bytes": 7044137216,
+        "compile_s": 0.8236463069915771
+      },
+      "temp_bytes_per_step_per_sequence": 13763.131388888889
+    },
+    "raw:tss:spatial:170:pooled:fe": {
+      "161": {
+        "temp_bytes": 49873344,
+        "compile_s": 0.32917189598083496
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 340,
+        "credit": 0,
+        "time_indexed": 5440000,
+        "implementation": "reverse",
+        "note": "reverse mode keeps the state of every frame (lower bound)",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 320000,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 496232384,
+        "compile_s": 0.46735382080078125
+      },
+      "16000": {
+        "temp_bytes": 4962305984,
+        "compile_s": 0.5992319583892822
+      },
+      "temp_bytes_per_step_per_sequence": 9692.0
+    },
+    "raw:tss:rtrl:170:pooled:fe:streaming": {
+      "161": {
+        "temp_bytes": 172741136,
+        "compile_s": 0.36209774017333984
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 340,
+        "credit": 7480,
+        "total": 465184,
+        "time_indexed": 0,
+        "pooled_objective": {
+          "jacobian_accumulators": 456960,
+          "feature_sum": 340,
+          "projection_sum": 64,
+          "total": 457364
+        },
+        "implementation": "streaming",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 60,
+        "frontend_output_buffer": 0,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 172925328,
+        "compile_s": 0.2913830280303955
+      },
+      "16000": {
+        "temp_bytes": 174768528,
+        "compile_s": 0.3006162643432617
+      },
+      "temp_bytes_per_step_per_sequence": 4.0
+    },
+    "raw:tss:spatial:170:pooled:fe:streaming": {
+      "161": {
+        "temp_bytes": 171914232,
+        "compile_s": 0.3520638942718506
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 340,
+        "credit": 7480,
+        "total": 465184,
+        "time_indexed": 0,
+        "pooled_objective": {
+          "jacobian_accumulators": 456960,
+          "feature_sum": 340,
+          "projection_sum": 64,
+          "total": 457364
+        },
+        "note": "spatial: the traces hold one-frame sensitivities only",
+        "implementation": "streaming",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 60,
+        "frontend_output_buffer": 0,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 172098424,
+        "compile_s": 0.331270694732666
+      },
+      "16000": {
+        "temp_bytes": 173941624,
+        "compile_s": 0.29846930503845215
+      },
+      "temp_bytes_per_step_per_sequence": 4.0
+    },
+    "raw:transport:online:20:pooled:fe": {
+      "161": {
+        "temp_bytes": 69264208,
+        "compile_s": 0.3383166790008545
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 560,
+        "credit": 0,
+        "time_indexed": 7680000,
+        "implementation": "reverse",
+        "note": "custom VJP / BPTT: a per-frame buffer is kept for the backward contraction",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 320000,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 688743120,
+        "compile_s": 0.2727780342102051
+      },
+      "16000": {
+        "temp_bytes": 6887424720,
+        "compile_s": 0.27733397483825684
+      },
+      "temp_bytes_per_step_per_sequence": 13452.0
+    },
+    "raw:transport:current:20:pooled:fe": {
+      "161": {
+        "temp_bytes": 69264208,
+        "compile_s": 0.25205302238464355
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 560,
+        "credit": 0,
+        "time_indexed": 7680000,
+        "implementation": "reverse",
+        "note": "custom VJP / BPTT: a per-frame buffer is kept for the backward contraction",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 320000,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 688743120,
+        "compile_s": 0.2501201629638672
+      },
+      "16000": {
+        "temp_bytes": 6887424720,
+        "compile_s": 0.23894715309143066
+      },
+      "temp_bytes_per_step_per_sequence": 13452.0
+    },
+    "raw:transport:online:20:pooled:fe:streaming": {
+      "161": {
+        "temp_bytes": 1003264,
+        "compile_s": 0.2642371654510498
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 560,
+        "credit": 240,
+        "total": 2624,
+        "time_indexed": 0,
+        "pooled_objective": {
+          "jacobian_accumulators": 1280,
+          "feature_sum": 480,
+          "projection_sum": 64,
+          "total": 1824
+        },
+        "implementation": "streaming",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 60,
+        "frontend_output_buffer": 0,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 1187456,
+        "compile_s": 0.2598540782928467
+      },
+      "16000": {
+        "temp_bytes": 4260480,
+        "compile_s": 0.2568662166595459
+      },
+      "temp_bytes_per_step_per_sequence": 6.668888888888889
+    },
+    "raw:transport:current:20:pooled:fe:streaming": {
+      "161": {
+        "temp_bytes": 777984,
+        "compile_s": 0.23874592781066895
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 560,
+        "credit": 0,
+        "total": 2384,
+        "time_indexed": 0,
+        "pooled_objective": {
+          "jacobian_accumulators": 1280,
+          "feature_sum": 480,
+          "projection_sum": 64,
+          "total": 1824
+        },
+        "implementation": "streaming",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 60,
+        "frontend_output_buffer": 0,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 957056,
+        "compile_s": 0.22780418395996094
+      },
+      "16000": {
+        "temp_bytes": 4260480,
+        "compile_s": 0.23202896118164062
+      },
+      "temp_bytes_per_step_per_sequence": 7.168888888888889
+    },
+    "raw:transport:full:20:pooled:fe": {
+      "161": {
+        "temp_bytes": 108041224,
+        "compile_s": 0.35044384002685547
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 560,
+        "credit": 0,
+        "time_indexed": 7680480,
+        "implementation": "reverse",
+        "note": "custom VJP / BPTT: a per-frame buffer is kept for the backward contraction",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 320000,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 1073780488,
+        "compile_s": 0.44878315925598145
+      },
+      "16000": {
+        "temp_bytes": 10737678088,
+        "compile_s": 0.38273096084594727
+      },
+      "temp_bytes_per_step_per_sequence": 20972.0
+    },
+    "raw:transport:conventional:20:pooled:fe": {
+      "161": {
+        "temp_bytes": 93190320,
+        "compile_s": 0.26000475883483887
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 560,
+        "credit": 0,
+        "time_indexed": 7680480,
+        "implementation": "reverse",
+        "note": "custom VJP / BPTT: a per-frame buffer is kept for the backward contraction",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 320000,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 926311344,
+        "compile_s": 0.2591438293457031
+      },
+      "16000": {
+        "temp_bytes": 9263104944,
+        "compile_s": 0.4277040958404541
+      },
+      "temp_bytes_per_step_per_sequence": 18092.0
+    },
+    "raw:alpha_p_s5:full:pooled:fe": {
+      "161": {
+        "temp_bytes": 61644864,
+        "compile_s": 1.5670888423919678
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 256,
+        "credit": 0,
+        "time_indexed": 4096000,
+        "implementation": "reverse",
+        "note": "reverse mode keeps at least the state (and delayed input) of every frame and layer; the compiled step's temp memory is the measured figure",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 320000,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 633889216,
+        "compile_s": 0.8929898738861084
+      },
+      "16000": {
+        "temp_bytes": 6348104128,
+        "compile_s": 1.132725715637207
+      },
+      "temp_bytes_per_step_per_sequence": 12400.64
+    },
+    "raw:alpha_p_s5:spatial:pooled:fe": {
+      "161": {
+        "temp_bytes": 50716736,
+        "compile_s": 0.5384190082550049
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 256,
+        "credit": 0,
+        "time_indexed": 4096000,
+        "implementation": "reverse",
+        "note": "reverse mode keeps at least the state (and delayed input) of every frame and layer; the compiled step's temp memory is the measured figure",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 0,
+        "frontend_output_buffer": 320000,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 504013248,
+        "compile_s": 0.5791239738464355
+      },
+      "16000": {
+        "temp_bytes": 5040128448,
+        "compile_s": 0.6083860397338867
+      },
+      "temp_bytes_per_step_per_sequence": 9844.0
+    }
+  },
+  "failures": [],
+  "passed": true
+}

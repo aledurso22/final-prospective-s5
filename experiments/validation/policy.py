@@ -23,6 +23,8 @@ KERNEL_FILES = (
     # streaming training implementations, online estimators / objectives,
     # exact online gradients of pooled objectives
     "s5/streaming_training.py", "s5/online/*.py", "s5/pooled_online.py",
+    # fixed causal acoustic front end (its arithmetic feeds every front-end arm)
+    "s5/acoustic_frontend.py",
 )
 # A NEW shared numerical kernel or gradient implementation must be added here in
 # the commit that introduces it (tests/test_validation_ledger.py checks that

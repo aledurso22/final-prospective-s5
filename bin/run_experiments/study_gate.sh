@@ -79,7 +79,7 @@ always_step() {   # never reused: cheap checks of the node, the device and the c
   study_step "$ROOT" "$@"
 }
 
-TESTS_EXACT="tests/test_online_gradients.py tests/test_transport_core.py tests/test_transport_clock_scale.py tests/test_structured.py tests/test_streaming_training.py tests/test_pooled_online.py"
+TESTS_EXACT="tests/test_online_gradients.py tests/test_transport_core.py tests/test_transport_clock_scale.py tests/test_structured.py tests/test_streaming_training.py tests/test_pooled_online.py tests/test_raw_campaign.py"
 TESTS_RUN="tests/test_online_training.py tests/test_online_hybrid.py tests/test_transport_training.py tests/test_raw_audio_pilot.py"
 
 pytest_steps() {   # pytest_steps TAG X64 FILES...   one step per test file

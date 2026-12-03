@@ -6,12 +6,83 @@
     "finite_differences": 1e-06,
     "float32_vs_float64": 0.003
   },
+  "frontend": {
+    "name": "envelope20",
+    "fs": 16000.0,
+    "bands": 20,
+    "f_lo": 100.0,
+    "f_hi": 7000.0,
+    "tau_s": 0.01,
+    "floor": 0.001,
+    "centres_hz": [
+      99.99999999999996,
+      201.2554844777668,
+      315.32681037656766,
+      443.83607048649895,
+      588.6106648368182,
+      751.7092863009046,
+      935.4511951824936,
+      1142.4491990674264,
+      1375.646806913983,
+      1638.3600857124895,
+      1934.3248149153521,
+      2267.7496091729236,
+      2643.375764779808,
+      3066.5446808473125,
+      3543.2738139302496,
+      4080.3422461819105,
+      4685.387083815268,
+      5367.012056655294,
+      6134.909863066651,
+      7000.000000000001
+    ],
+    "Q": [
+      1.04638094404226,
+      1.869302611465867,
+      2.5997695492846806,
+      3.2481689879784357,
+      3.823721159242697,
+      4.334610407565231,
+      4.788101571499569,
+      5.190643289575989,
+      5.54795969985862,
+      5.865131837115287,
+      6.1466698850666575,
+      6.3965773111408515,
+      6.618407795728918,
+      6.8153157654743595,
+      6.9901012491794905,
+      7.1452496941791015,
+      7.28296730936968,
+      7.4052124374714925,
+      7.513723402637071,
+      7.610043229398251
+    ],
+    "k": 0.006230509376605298,
+    "trainable_parameters": 0,
+    "fixed_constants": 141,
+    "streaming_state_per_sequence": 60,
+    "flops_per_sample": 320,
+    "definition": "20 RBJ band-pass biquads (DF2T) -> |.| -> one-pole low-pass (tau 10 ms) -> log(. + 1e-3) -> training-split standardisation"
+  },
+  "transport": {
+    "lines": 20,
+    "beta": "1/200",
+    "input_map": "disc"
+  },
   "test_array_absent": true,
   "params": {
     "counts": {
-      "tss/rtrl/pooled_features": 48922,
-      "tss/spatial/pooled_features": 48922,
-      "tss/rtrl/per_step": 48922
+      "tss/raw/218": 48922,
+      "tss/fe/170": 48854,
+      "transport/fe": 50974,
+      "transport/fe/conventional": 50974
+    },
+    "expected": {
+      "tss/raw/218": 48922,
+      "tss/fe/170": 48854,
+      "transport/fe": 50974,
+      "transport/fe/conventional": 50974
     },
     "ok": true
   },
@@ -23,17 +94,18 @@
         7070,
         14811
       ],
-      "precision": "float32"
+      "precision": "float32",
+      "frontend_constants": "statistics and disc scale from the first 256 training rows"
     },
-    "tss/rtrl/pooled_features": {
+    "tss/raw/218/rtrl/pooled_features": {
       "loss": 2.3406565189361572,
       "grad_norm": 1.2250899076461792,
-      "reverse_s": 1.0694351196289062,
+      "reverse_s": 0.9979519844055176,
       "parallel_vs_sequential": {
         "rel": 4.634564902517013e-06,
         "rel_global": 2.429675873827364e-07
       },
-      "stream_s": 0.8674397468566895,
+      "stream_s": 0.918928861618042,
       "stream_vs_reverse": {
         "rel": 3.241217427785159e-06,
         "rel_global": 1.1888826065842295e-06
@@ -41,15 +113,15 @@
       "float32_vs_float64_reverse": null,
       "float32_vs_float64_stream": null
     },
-    "tss/spatial/pooled_features": {
+    "tss/raw/218/spatial/pooled_features": {
       "loss": 2.3406565189361572,
       "grad_norm": 1.2248114347457886,
-      "reverse_s": 0.26076698303222656,
+      "reverse_s": 0.25188398361206055,
       "parallel_vs_sequential": {
         "rel": 2.3572438294650055e-06,
         "rel_global": 2.377832970523741e-07
       },
-      "stream_s": 0.8519339561462402,
+      "stream_s": 0.9096798896789551,
       "stream_vs_reverse": {
         "rel": 3.691386154969223e-06,
         "rel_global": 1.1952214435950737e-06
@@ -58,15 +130,15 @@
       "float32_vs_float64_stream": null,
       "differs_from_rtrl_rel_global": 0.8036391735076904
     },
-    "tss/rtrl/per_step": {
+    "tss/raw/218/rtrl/per_step": {
       "loss": 2.4312524795532227,
       "grad_norm": 5.0844407081604,
-      "reverse_s": 0.6554808616638184,
+      "reverse_s": 0.6580259799957275,
       "parallel_vs_sequential": {
         "rel": 3.598041530494811e-06,
         "rel_global": 1.9929726136069803e-07
       },
-      "stream_s": 0.7241616249084473,
+      "stream_s": 0.7296130657196045,
       "stream_vs_reverse": {
         "rel": 4.273527338227723e-06,
         "rel_global": 1.8898588223237311e-06
@@ -74,196 +146,83 @@
       "float32_vs_float64_reverse": null,
       "float32_vs_float64_stream": null
     },
-    "transport_input_note": "algorithm check only: disc map of the raw sample with a per-line scale from the first 256 training rows; not a training configuration",
-    "transport/online/pooled_features": {
-      "loss": 2.307246446609497,
-      "grad_norm": 1.0289775133132935,
-      "reverse_s": 0.4121830463409424,
-      "stream_s": 0.6652448177337646,
+    "tss/fe/170/rtrl/pooled_features": {
+      "loss": 2.4712436199188232,
+      "grad_norm": 5.5033040046691895,
+      "reverse_s": 0.7881450653076172,
+      "parallel_vs_sequential": {
+        "rel": 0.00038078203215263784,
+        "rel_global": 5.143198222867795e-07
+      },
+      "stream_s": 7.250463008880615,
       "stream_vs_reverse": {
-        "rel": 3.501492756186053e-06,
-        "rel_global": 1.205219746225339e-06
+        "rel": 0.0002642359759192914,
+        "rel_global": 2.4264190869871527e-06
+      },
+      "float32_vs_float64_reverse": null,
+      "float32_vs_float64_stream": null
+    },
+    "tss/fe/170/spatial/pooled_features": {
+      "loss": 2.4712436199188232,
+      "grad_norm": 5.486371994018555,
+      "reverse_s": 0.2887890338897705,
+      "parallel_vs_sequential": {
+        "rel": 0.00022786264889873564,
+        "rel_global": 5.275878152133373e-07
+      },
+      "stream_s": 7.16661524772644,
+      "stream_vs_reverse": {
+        "rel": 0.00017863723041955382,
+        "rel_global": 2.4199941890401533e-06
+      },
+      "float32_vs_float64_reverse": null,
+      "float32_vs_float64_stream": null,
+      "differs_from_rtrl_rel_global": 0.698253870010376
+    },
+    "transport/fe/online": {
+      "loss": 2.079908847808838,
+      "grad_norm": 4.893486022949219,
+      "reverse_s": 0.38550710678100586,
+      "stream_s": 0.7002508640289307,
+      "stream_vs_reverse": {
+        "rel": 3.3080802950280486e-06,
+        "rel_global": 2.4700873382244026e-06
       },
       "float32_vs_float64_stream": null,
       "float32_vs_float64_reverse": null,
       "stream_vs_full_bptt": {
-        "rel": 0.0020536710508167744,
-        "rel_global": 1.8112339148501633e-06
-      }
+        "rel": 0.00019059423357248306,
+        "rel_global": 2.5766723865672247e-06
+      },
+      "steering_grad_norm": 0.01772553101181984
     },
-    "transport/current/pooled_features": {
-      "loss": 2.307246446609497,
-      "grad_norm": 1.0289772748947144,
-      "reverse_s": 0.23953890800476074,
-      "stream_s": 0.5787460803985596,
+    "transport/fe/current": {
+      "loss": 2.079908847808838,
+      "grad_norm": 4.893453598022461,
+      "reverse_s": 0.2490549087524414,
+      "stream_s": 0.6172780990600586,
       "stream_vs_reverse": {
-        "rel": 5.607425919151865e-06,
-        "rel_global": 1.2052181546096108e-06
+        "rel": 3.3080802950280486e-06,
+        "rel_global": 2.470092567818938e-06
       },
       "float32_vs_float64_stream": null,
       "float32_vs_float64_reverse": null,
-      "steering_differs_from_exact_rel": 0.9371469020843506
+      "steering_differs_from_exact_rel": 0.9994833087825318
     },
-    "transport/full/pooled_features": {
-      "loss": 2.307246446609497,
-      "grad_norm": 1.0289775133132935,
-      "reverse_s": 0.4414327144622803,
+    "transport/fe/full": {
+      "loss": 2.079908847808838,
+      "grad_norm": 4.893486022949219,
+      "reverse_s": 0.47551989555358887,
       "float32_vs_float64_reverse": null
     },
+    "transport/fe/full/conventional": {
+      "loss": 2.078824996948242,
+      "grad_norm": 4.887634754180908,
+      "reverse_s": 0.263416051864624,
+      "float32_vs_float64_reverse": null,
+      "steering_rel_to_polarized_full": 0.8090306317924089
+    },
     "state_saved": "state.npz"
-  },
-  "memory": {
-    "tss/rtrl/pooled_features/reverse": {
-      "161": {
-        "temp_bytes": 82604160,
-        "compile_s": 0.3871171474456787
-      },
-      "1600": {
-        "temp_bytes": 890049600,
-        "compile_s": 0.4394340515136719
-      },
-      "16000": {
-        "temp_bytes": 8930375232,
-        "compile_s": 0.6225321292877197
-      },
-      "temp_bytes_per_step_per_sequence": 17448.623333333333
-    },
-    "tss/spatial/pooled_features/reverse": {
-      "161": {
-        "temp_bytes": 62939136,
-        "compile_s": 0.24688291549682617
-      },
-      "1600": {
-        "temp_bytes": 626075904,
-        "compile_s": 0.31193017959594727
-      },
-      "16000": {
-        "temp_bytes": 6260738304,
-        "compile_s": 0.3174130916595459
-      },
-      "temp_bytes_per_step_per_sequence": 12228.0
-    },
-    "tss/rtrl/pooled_features/streaming": {
-      "161": {
-        "temp_bytes": 14812160,
-        "compile_s": 0.23299193382263184
-      },
-      "1600": {
-        "temp_bytes": 14996352,
-        "compile_s": 0.21309804916381836
-      },
-      "16000": {
-        "temp_bytes": 16839552,
-        "compile_s": 0.21443796157836914
-      },
-      "temp_bytes_per_step_per_sequence": 4.0
-    },
-    "tss/spatial/pooled_features/streaming": {
-      "161": {
-        "temp_bytes": 18104808,
-        "compile_s": 0.21737909317016602
-      },
-      "1600": {
-        "temp_bytes": 18289000,
-        "compile_s": 0.22364211082458496
-      },
-      "16000": {
-        "temp_bytes": 20132200,
-        "compile_s": 0.21071600914001465
-      },
-      "temp_bytes_per_step_per_sequence": 4.0
-    },
-    "tss/rtrl/per_step/streaming": {
-      "161": {
-        "temp_bytes": 6535024,
-        "compile_s": 0.24786090850830078
-      },
-      "1600": {
-        "temp_bytes": 6719216,
-        "compile_s": 0.20795702934265137
-      },
-      "16000": {
-        "temp_bytes": 10213616,
-        "compile_s": 0.2043750286102295
-      },
-      "temp_bytes_per_step_per_sequence": 7.583333333333333
-    },
-    "transport/full/pooled_features/reverse": {
-      "161": {
-        "temp_bytes": 108041160,
-        "compile_s": 0.31971192359924316
-      },
-      "1600": {
-        "temp_bytes": 1073780424,
-        "compile_s": 0.2997307777404785
-      },
-      "16000": {
-        "temp_bytes": 10737678024,
-        "compile_s": 0.30894994735717773
-      },
-      "temp_bytes_per_step_per_sequence": 20972.0
-    },
-    "transport/online/pooled_features/reverse": {
-      "161": {
-        "temp_bytes": 69264144,
-        "compile_s": 0.21628499031066895
-      },
-      "1600": {
-        "temp_bytes": 688743056,
-        "compile_s": 0.20578789710998535
-      },
-      "16000": {
-        "temp_bytes": 6887424656,
-        "compile_s": 0.242811918258667
-      },
-      "temp_bytes_per_step_per_sequence": 13452.0
-    },
-    "transport/online/pooled_features/streaming": {
-      "161": {
-        "temp_bytes": 1000696,
-        "compile_s": 0.2342839241027832
-      },
-      "1600": {
-        "temp_bytes": 1184888,
-        "compile_s": 0.2111809253692627
-      },
-      "16000": {
-        "temp_bytes": 4260472,
-        "compile_s": 0.21463513374328613
-      },
-      "temp_bytes_per_step_per_sequence": 6.674444444444444
-    },
-    "transport/current/pooled_features/streaming": {
-      "161": {
-        "temp_bytes": 775416,
-        "compile_s": 0.2077481746673584
-      },
-      "1600": {
-        "temp_bytes": 957048,
-        "compile_s": 0.20874905586242676
-      },
-      "16000": {
-        "temp_bytes": 4260472,
-        "compile_s": 0.2030789852142334
-      },
-      "temp_bytes_per_step_per_sequence": 7.168888888888889
-    }
-  },
-  "runtime": {
-    "transport/online/pooled_features/streaming": {
-      "step_s": 2.738310933113098,
-      "projected_epoch_s": 2631.5168067216873,
-      "temp_bytes": 4260472,
-      "finite": true,
-      "peak_memory_bytes": null
-    },
-    "transport/current/pooled_features/streaming": {
-      "step_s": 2.810868501663208,
-      "projected_epoch_s": 2701.244630098343,
-      "temp_bytes": 4260472,
-      "finite": true,
-      "peak_memory_bytes": null
-    }
   },
   "failures": [],
   "passed": true
