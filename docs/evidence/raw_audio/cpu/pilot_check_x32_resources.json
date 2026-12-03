@@ -1,0 +1,224 @@
+{
+  "backend": "cpu",
+  "devices": [
+    "cpu:0"
+  ],
+  "precision": "float32",
+  "tolerances": {
+    "equal": 0.003,
+    "finite_differences": 1e-06,
+    "float32_vs_float64": 0.003
+  },
+  "data": {
+    "input": {
+      "kind": "raw_waveform",
+      "sample_rate": 16000,
+      "seq_len": 16000,
+      "n_in": 1,
+      "padding": "zeros at the end to 16000 samples, then truncate",
+      "decode": "16-bit PCM, int16/32768 (speech_commands10._decode_wav)",
+      "normalization": "one mean and one std over all training samples"
+    },
+    "seq_len": 16000,
+    "n_in": 1,
+    "kind": "raw",
+    "ok_shape": true,
+    "test_array_absent": true,
+    "counts": {
+      "train": 30769,
+      "val": 3703,
+      "test": 4074
+    },
+    "standardization": {
+      "mean": [
+        -3.764145980785865e-05
+      ],
+      "std": [
+        0.08456441262771976
+      ],
+      "n_samples": 492304000
+    },
+    "first_256_train_rows": {
+      "mean": 0.0067741043406503694,
+      "std": 0.9194771157626671,
+      "max_abs": 11.825389862060547
+    },
+    "input_buffers": {
+      "note": "reals per sequence that depend on T (batch 32 multiplies them); the compiled plan in section memory is the measured figure",
+      "argument_x": 16000,
+      "reverse_mode_per_layer": {
+        "layernorm_out": 1024000,
+        "delayed_input_copy (two-tap x_{k-1})": 1024000,
+        "drive (complex)": 1024000,
+        "A_bar broadcast for the associative scan (complex)": 1024000,
+        "states (complex)": 1024000,
+        "C h + D u": 1024000,
+        "half_glu1": 2048000
+      },
+      "reverse_mode_per_layer_total": 8192000,
+      "spatial_extra_per_layer": {
+        "rebuild (complex)": 1024000,
+        "delayed_input_stopgrad": 1024000
+      },
+      "readout_per_step": {
+        "layernorm": 1024000,
+        "proj 64": 1024000,
+        "mlp_in 256": 4096000,
+        "gelu 256": 4096000,
+        "logits": 160000
+      },
+      "readout_pooled": {
+        "layernorm": 1024000,
+        "proj 64": 1024000,
+        "then mean": 64
+      },
+      "streaming": {
+        "delayed_input_buffer_per_layer": 64,
+        "state_per_layer": 64,
+        "time_indexed": 0,
+        "note": "the streaming engine keeps x_{k-1} (H reals per layer) as its only input buffer"
+      }
+    }
+  },
+  "params": {
+    "counts": {
+      "full/per_step": 48906,
+      "full/pooled_features": 48906,
+      "spatial/per_step": 48906,
+      "spatial/pooled_features": 48906
+    },
+    "identical_trees": true,
+    "ok": true
+  },
+  "memory": {
+    "full/per_step/reverse": {
+      "161": {
+        "temp_bytes": 75320064,
+        "argument_bytes": 607628,
+        "compile_s": 0.70100998878479
+      },
+      "1600": {
+        "temp_bytes": 769466752,
+        "argument_bytes": 791820,
+        "compile_s": 0.7594916820526123
+      },
+      "16000": {
+        "temp_bytes": 7703880064,
+        "argument_bytes": 2635020,
+        "compile_s": 0.9141778945922852
+      },
+      "temp_bytes_per_step_per_sequence": 15048.64
+    },
+    "full/pooled_features/reverse": {
+      "161": {
+        "temp_bytes": 61253248,
+        "argument_bytes": 607628,
+        "compile_s": 0.578300952911377
+      },
+      "1600": {
+        "temp_bytes": 629997952,
+        "argument_bytes": 791820,
+        "compile_s": 0.6964209079742432
+      },
+      "16000": {
+        "temp_bytes": 6309192064,
+        "argument_bytes": 2635020,
+        "compile_s": 0.8816580772399902
+      },
+      "temp_bytes_per_step_per_sequence": 12324.64
+    },
+    "spatial/per_step/reverse": {
+      "161": {
+        "temp_bytes": 64371328,
+        "argument_bytes": 607628,
+        "compile_s": 0.45366573333740234
+      },
+      "1600": {
+        "temp_bytes": 639623552,
+        "argument_bytes": 791820,
+        "compile_s": 0.48847413063049316
+      },
+      "16000": {
+        "temp_bytes": 6395937152,
+        "argument_bytes": 2635020,
+        "compile_s": 0.5332708358764648
+      },
+      "temp_bytes_per_step_per_sequence": 12492.0
+    },
+    "spatial/pooled_features/reverse": {
+      "161": {
+        "temp_bytes": 50325120,
+        "argument_bytes": 607628,
+        "compile_s": 0.4391441345214844
+      },
+      "1600": {
+        "temp_bytes": 500121984,
+        "argument_bytes": 791820,
+        "compile_s": 0.5167818069458008
+      },
+      "16000": {
+        "temp_bytes": 5001216384,
+        "argument_bytes": 2635020,
+        "compile_s": 0.521540641784668
+      },
+      "temp_bytes_per_step_per_sequence": 9768.0
+    },
+    "spatial/per_step/streaming": {
+      "161": {
+        "temp_bytes": 7408864,
+        "argument_bytes": 607628,
+        "compile_s": 0.46018385887145996
+      },
+      "1600": {
+        "temp_bytes": 7593056,
+        "argument_bytes": 791820,
+        "compile_s": 0.4355430603027344
+      },
+      "16000": {
+        "temp_bytes": 9436256,
+        "argument_bytes": 2635020,
+        "compile_s": 0.4516167640686035
+      },
+      "temp_bytes_per_step_per_sequence": 4.0
+    }
+  },
+  "runtime": {
+    "full/per_step/reverse": {
+      "step_s": 1.2959599494934082,
+      "temp_bytes": 7703880064,
+      "finite": true,
+      "projected_epoch_s": 1245.4175114631653,
+      "peak_memory_bytes": null
+    },
+    "full/pooled_features/reverse": {
+      "step_s": 1.1789729595184326,
+      "temp_bytes": 6309192064,
+      "finite": true,
+      "projected_epoch_s": 1132.9930140972137,
+      "peak_memory_bytes": null
+    },
+    "spatial/per_step/reverse": {
+      "step_s": 0.9732619524002075,
+      "temp_bytes": 6395937152,
+      "finite": true,
+      "projected_epoch_s": 935.3047362565994,
+      "peak_memory_bytes": null
+    },
+    "spatial/pooled_features/reverse": {
+      "step_s": 0.8150085210800171,
+      "temp_bytes": 5001216384,
+      "finite": true,
+      "projected_epoch_s": 783.2231887578964,
+      "peak_memory_bytes": null
+    },
+    "spatial/per_step/streaming": {
+      "step_s": 4.044263958930969,
+      "temp_bytes": 9436256,
+      "finite": true,
+      "projected_epoch_s": 3886.5376645326614,
+      "peak_memory_bytes": null
+    }
+  },
+  "failures": [],
+  "pass": true
+}

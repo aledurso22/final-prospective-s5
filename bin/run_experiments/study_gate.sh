@@ -12,6 +12,13 @@
 #                      validate includes the priority arms at production size
 #                      on a real batch (section "training")
 #   integration-<arm>  two real updates on the speaker-disjoint cache, every arm
+# With GATE_RAW=1 (raw-waveform pilot), additionally:
+#   raw-dataset            the raw cache verifies and uses exactly the MFCC cache's files
+#   raw-pilot-check-x32/-x64  experiments.raw_audio.pilot_check ON THE GPU at T = 16000:
+#                      parallel vs sequential scan, streaming vs reverse, finite
+#                      differences, layer vs reference, float32 vs float64, memory
+#                      plans (T = 161 / 1600 / 16000) and step times
+#   integration-<raw arm>  the raw-pilot arms and the streaming spatial variant
 # The C++ oracle parity (transport, TSS) runs only where the archive sources are
 # (laptop); its results are committed in docs/evidence/transport/cpu/.
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/study_common.sh"
@@ -27,7 +34,7 @@ echo "gate -> $ROOT (GPU $GPU)"
 study_step "$ROOT" dataset "$PY" -m experiments.transport.check_dataset --cache_root "$CACHE_ROOT"
 study_step "$ROOT" gpu "$PY" -c 'import jax; d=jax.devices(); print(d); assert jax.default_backend()=="gpu"'
 TESTS_EXACT="tests/test_online_gradients.py tests/test_transport_core.py tests/test_transport_clock_scale.py tests/test_structured.py tests/test_streaming_training.py"
-TESTS_RUN="tests/test_online_training.py tests/test_online_hybrid.py tests/test_transport_training.py"
+TESTS_RUN="tests/test_online_training.py tests/test_online_hybrid.py tests/test_transport_training.py tests/test_raw_audio_pilot.py"
 study_step "$ROOT" pytest-x64 env JAX_ENABLE_X64=1 "$PY" -m pytest -q -p no:cacheprovider $TESTS_EXACT
 study_step "$ROOT" pytest-x32 env JAX_ENABLE_X64=0 "$PY" -m pytest -q -p no:cacheprovider $TESTS_EXACT $TESTS_RUN
 for tag in x64 x32; do
@@ -43,6 +50,20 @@ for spec in ${GATE_ARMS:-$ALL_ARMS}; do
   study_step "$ROOT" "integration-$name" env JAX_ENABLE_X64=0 "$PY" -u -m experiments.gp.rawat_benchmark \
     --mode integration --data_cache "$DISJOINT" --outdir "$ROOT/integration" "${flags[@]}"
 done
+if [[ "${GATE_RAW:-0}" == 1 ]]; then
+  study_step "$ROOT" raw-dataset "$PY" -m experiments.raw_audio.prepare_cache --verify_only \
+    --data_root "$DATA_ROOT" --out_root "$CACHE_ROOT" --mfcc_cache "$DISJOINT"
+  study_step "$ROOT" raw-pilot-check-x32 env JAX_ENABLE_X64=0 "$PY" -u -m experiments.raw_audio.pilot_check \
+    --require_gpu --cache "$RAW_DISJOINT" --state "$ROOT/probe/raw_pilot_state.npz" --out "$ROOT/probe/raw_pilot_check_x32.json"
+  study_step "$ROOT" raw-pilot-check-x64 env JAX_ENABLE_X64=1 "$PY" -u -m experiments.raw_audio.pilot_check \
+    --require_gpu --cache "$RAW_DISJOINT" --state "$ROOT/probe/raw_pilot_state.npz" --out "$ROOT/probe/raw_pilot_check_x64.json"
+  for spec in $(group_arms raw-pilot) $(group_profile_extra raw-pilot); do
+    name="$("$PY" -m experiments.transport.arms name "$spec")"
+    mapfile -t flags < <("$PY" -m experiments.transport.arms flags "$spec")
+    study_step "$ROOT" "integration-$name" env JAX_ENABLE_X64=0 "$PY" -u -m experiments.gp.rawat_benchmark \
+      --mode integration --data_cache "$RAW_DISJOINT" --outdir "$ROOT/integration" "${flags[@]}"
+  done
+fi
 GATE=PASS
 for s in "$ROOT"/status/*; do [[ "$(cat "$s")" == PASS ]] || GATE=FAIL; done
 echo "$GATE" > "$ROOT/GATE"

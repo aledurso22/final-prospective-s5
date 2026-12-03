@@ -36,6 +36,12 @@ echo "group $GROUP seed $SEED -> $ROOT"
 for i in "${!A[@]}"; do echo "  GPU ${G[$i]}: ${A[$i]}"; done
 [[ "${DRY_RUN:-0}" == 1 ]] && exit 0
 "$PY" -m experiments.s5_online.report check-gate "$GATE_ROOT" "$EXPECTED_COMMIT"
+if [[ " $ARMS" == *" raw:"* ]]; then   # raw-waveform arms need the gate's raw-audio section
+  for s in raw-dataset raw-pilot-check-x32 raw-pilot-check-x64; do
+    [[ "$(cat "$GATE_ROOT/status/$s" 2>/dev/null)" == PASS ]] || {
+      echo "FAIL: gate $GATE_ROOT has no PASS $s (submit the gate with GATE_RAW=1)" >&2; exit 1; }
+  done
+fi
 mkdir -p "$ROOT/logs" "$ROOT/status"
 if [[ "${RESUME:-0}" != 1 ]]; then
   study_metadata "$ROOT" "training group $GROUP"
@@ -58,7 +64,7 @@ for i in "${!A[@]}"; do
   fi
   extra=(); [[ -n "${MAX_EPOCHS_THIS_JOB:-}" ]] && extra=(--max_epochs_this_job "$MAX_EPOCHS_THIS_JOB")
   ( export CUDA_VISIBLE_DEVICES="$gpu" JAX_PLATFORMS=cuda JAX_ENABLE_X64=0
-    if "$PY" -u -m experiments.gp.rawat_benchmark --mode train --data_cache "$DISJOINT" \
+    if "$PY" -u -m experiments.gp.rawat_benchmark --mode train --data_cache "$(arm_cache "$spec")" \
          --run_dir "$dir" --seed "$SEED" --epochs "$EPOCHS" --patience "$PATIENCE" \
          "${flags[@]}" ${extra[@]+"${extra[@]}"} >> "$ROOT/logs/$name.log" 2>&1; then
       echo PASS > "$ROOT/status/$name"

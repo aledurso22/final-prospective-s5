@@ -21,14 +21,14 @@ export CUDA_VISIBLE_DEVICES="$GPU" JAX_PLATFORMS=cuda JAX_ENABLE_X64=0
 echo "profile -> $ROOT (GPU $GPU)"
 mkdir -p "$ROOT/executed"
 if [[ -n "${PROFILE_GROUP:-}" ]]; then
-  PROFILE_ARMS="$(group_arms "$PROFILE_GROUP")"
+  PROFILE_ARMS="$(group_arms "$PROFILE_GROUP") $(group_profile_extra "$PROFILE_GROUP")"
   [[ -n "$PROFILE_ARMS" ]] || { echo "FAIL: unknown group $PROFILE_GROUP" >&2; exit 1; }
 fi
 for spec in ${PROFILE_ARMS:-$PRIORITY_ARMS}; do
   name="$("$PY" -m experiments.transport.arms name "$spec")"
   mapfile -t flags < <("$PY" -m experiments.transport.arms flags "$spec")
   study_step "$ROOT" "executed-$name" "$PY" -u -m experiments.gp.rawat_benchmark \
-    --mode integration --data_cache "$DISJOINT" --outdir "$ROOT/executed" \
+    --mode integration --data_cache "$(arm_cache "$spec")" --outdir "$ROOT/executed" \
     --timing_steps "${TIMING_STEPS:-50}" "${flags[@]}"
 done
 study_step "$ROOT" resources "$PY" -u -m experiments.transport.probe resources --require_gpu \

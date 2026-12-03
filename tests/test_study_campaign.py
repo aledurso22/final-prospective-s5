@@ -17,7 +17,7 @@ from tests import synthetic_sc10_cache as SYN
 
 ROOT = Path(__file__).resolve().parents[1]
 GROUPS = ("g0-priority", "g1-pilot-shallow", "g2-pilot-s5", "g3-shallow-controls",
-          "g4-matched-reference", "g5-clock")
+          "g4-matched-reference", "g5-clock", "raw-pilot")
 
 
 def _group(name):

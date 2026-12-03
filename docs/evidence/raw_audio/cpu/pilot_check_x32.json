@@ -1,0 +1,163 @@
+{
+  "backend": "cpu",
+  "devices": [
+    "cpu:0"
+  ],
+  "precision": "float32",
+  "tolerances": {
+    "equal": 0.003,
+    "finite_differences": 1e-06,
+    "float32_vs_float64": 0.003
+  },
+  "data": {
+    "input": {
+      "kind": "raw_waveform",
+      "sample_rate": 16000,
+      "seq_len": 16000,
+      "n_in": 1,
+      "padding": "zeros at the end to 16000 samples, then truncate",
+      "decode": "16-bit PCM, int16/32768 (speech_commands10._decode_wav)",
+      "normalization": "one mean and one std over all training samples"
+    },
+    "seq_len": 16000,
+    "n_in": 1,
+    "kind": "raw",
+    "ok_shape": true,
+    "test_array_absent": true,
+    "counts": {
+      "train": 30769,
+      "val": 3703,
+      "test": 4074
+    },
+    "standardization": {
+      "mean": [
+        -3.764145980785865e-05
+      ],
+      "std": [
+        0.08456441262771976
+      ],
+      "n_samples": 492304000
+    },
+    "first_256_train_rows": {
+      "mean": 0.0067741043406503694,
+      "std": 0.9194771157626671,
+      "max_abs": 11.825389862060547
+    },
+    "input_buffers": {
+      "note": "reals per sequence that depend on T (batch 32 multiplies them); the compiled plan in section memory is the measured figure",
+      "argument_x": 16000,
+      "reverse_mode_per_layer": {
+        "layernorm_out": 1024000,
+        "delayed_input_copy (two-tap x_{k-1})": 1024000,
+        "drive (complex)": 1024000,
+        "A_bar broadcast for the associative scan (complex)": 1024000,
+        "states (complex)": 1024000,
+        "C h + D u": 1024000,
+        "half_glu1": 2048000
+      },
+      "reverse_mode_per_layer_total": 8192000,
+      "spatial_extra_per_layer": {
+        "rebuild (complex)": 1024000,
+        "delayed_input_stopgrad": 1024000
+      },
+      "readout_per_step": {
+        "layernorm": 1024000,
+        "proj 64": 1024000,
+        "mlp_in 256": 4096000,
+        "gelu 256": 4096000,
+        "logits": 160000
+      },
+      "readout_pooled": {
+        "layernorm": 1024000,
+        "proj 64": 1024000,
+        "then mean": 64
+      },
+      "streaming": {
+        "delayed_input_buffer_per_layer": 64,
+        "state_per_layer": 64,
+        "time_indexed": 0,
+        "note": "the streaming engine keeps x_{k-1} (H reals per layer) as its only input buffer"
+      }
+    }
+  },
+  "params": {
+    "counts": {
+      "full/per_step": 48906,
+      "full/pooled_features": 48906,
+      "spatial/per_step": 48906,
+      "spatial/pooled_features": 48906
+    },
+    "identical_trees": true,
+    "ok": true
+  },
+  "gradients": {
+    "batch": {
+      "B": 2,
+      "T": 16000,
+      "train_indices": [
+        7070,
+        14811
+      ],
+      "precision": "float32"
+    },
+    "full/per_step": {
+      "loss": 2.429471492767334,
+      "grad_norm": 122.59449768066406,
+      "parallel_vs_sequential": {
+        "rel": 2.097393553412985e-05,
+        "rel_global": 2.3521170078311116e-06,
+        "loss_rel": 9.813597583421222e-08
+      },
+      "seconds": 0.8323829174041748
+    },
+    "full/pooled_features": {
+      "loss": 2.3219258785247803,
+      "grad_norm": 121.7777099609375,
+      "parallel_vs_sequential": {
+        "rel": 5.3312174713937566e-05,
+        "rel_global": 2.1342814306990476e-06,
+        "loss_rel": 1.0268140158470261e-07
+      },
+      "seconds": 0.7697978019714355
+    },
+    "spatial/per_step": {
+      "loss": 2.429471015930176,
+      "grad_norm": 95.19512939453125,
+      "parallel_vs_sequential": {
+        "rel": 2.133847556251567e-05,
+        "rel_global": 2.9172711037972476e-06,
+        "loss_rel": 2.9440792750263665e-07
+      },
+      "seconds": 0.4477870464324951,
+      "streaming_vs_reverse": {
+        "rel": 5.4111536883283406e-05,
+        "rel_global": 3.937591827707365e-06
+      },
+      "differs_from_full_rel_global": 0.6167747378349304
+    },
+    "spatial/pooled_features": {
+      "loss": 2.3219258785247803,
+      "grad_norm": 101.25173950195312,
+      "parallel_vs_sequential": {
+        "rel": 2.1455685782711953e-05,
+        "rel_global": 3.264174210926285e-06,
+        "loss_rel": 1.0268140158470261e-07
+      },
+      "seconds": 0.4311397075653076,
+      "differs_from_full_rel_global": 0.7611270546913147
+    },
+    "layer_vs_reference": {
+      "full": {
+        "forward_rel": 1.4183832774961047e-07,
+        "grad_rel": 9.583908649801742e-06
+      },
+      "spatial": {
+        "forward_rel": 1.4183832774961047e-07,
+        "grad_rel": 3.6292935874371324e-06
+      }
+    },
+    "state_saved": "state.npz (session scratch; not kept)"
+  },
+  "failures": [],
+  "pass": true
+}

@@ -45,6 +45,7 @@ from flax.training import train_state
 from jax.scipy.linalg import block_diag
 
 from dataloaders import speech_commands10 as SC
+from dataloaders import speech_commands_raw as RAW
 from s5.checkpointing import (append_metrics, checkpoint_exists, make_run_dir,
                               provenance, restore_checkpoint, save_checkpoint,
                               write_config)
@@ -585,6 +586,13 @@ def compile_step(step, state, x, y, rng):
     return compiled, info
 
 
+def input_shape(args):
+    """(T, n_in) of the cache this run reads: set by `main` from the cache
+    manifest; configs written before the raw-audio pilot are MFCC (161, 20)."""
+    return (getattr(args, "seq_len", None) or SC.N_FRAMES,
+            getattr(args, "n_in", None) or SC.N_MFCC)
+
+
 def init_everything(args, steps_per_epoch):
     model = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers,
                         training=True, **model_options(args))
@@ -594,10 +602,11 @@ def init_everything(args, steps_per_epoch):
                              args.n_layers, training=False,
                              **dict(model_options(args),
                                     learning="rtrl" if args.arm in TSS_ARMS else "full"))
-    dummy = jnp.zeros((2, SC.N_FRAMES, SC.N_MFCC))
+    T, n_in = input_shape(args)
+    dummy = jnp.zeros((2, T, n_in))
     variables = model.init({"params": jax.random.PRNGKey(args.seed),
                             "dropout": jax.random.PRNGKey(args.seed + 1)},
-                           dummy, jnp.ones((2, SC.N_FRAMES)), None)
+                           dummy, jnp.ones((2, T)), None)
     params = variables["params"]
     if args.arm not in TRANSPORT_ARMS and args.arm not in TSS_ARMS:
         assert_response_policy(params, args.arm, args.n_layers, args.ssm_size // 2)
@@ -621,9 +630,9 @@ def executed_storage(args):
     if args.grad_impl == "streaming":
         single = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers,
                              training=True, batched=False, **model_options(args))
-        return dict(ST.persistent_scalars(args.arm, single, SC.N_MFCC),
+        return dict(ST.persistent_scalars(args.arm, single, input_shape(args)[1]),
                     implementation="streaming")
-    T = SC.N_FRAMES
+    T = input_shape(args)[0]
     if args.arm in TRANSPORT_ARMS:
         c = TM.storage_scalars(args.lines, args.learning, T, SC.N_MFCC)
         tape = (c["reverse_tape"] if args.learning == "full"
@@ -662,10 +671,10 @@ def arm_state_counts(args):
                     note="logical online storage of structured exact forward "
                          "differentiation, one native layer, fixed input map")
     m = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers, True)
+    T, n_in = input_shape(args)
     v = m.init({"params": jax.random.PRNGKey(0), "dropout":
                 jax.random.PRNGKey(1)},
-               jnp.zeros((2, SC.N_FRAMES, SC.N_MFCC)),
-               jnp.ones((2, SC.N_FRAMES)), None)
+               jnp.zeros((2, T, n_in)), jnp.ones((2, T)), None)
 
     def read(mm):
         return mm.encoder.layers[0].seq.state_counts()
@@ -762,6 +771,9 @@ def main(argv=None):
     ap.add_argument("--expect_split_scheme", default=None,
                     choices=list(SC.SPLIT_SCHEMES),
                     help="refuse a cache whose manifest records another split")
+    ap.add_argument("--expect_input", default=None, choices=["mfcc", "raw"],
+                    help="refuse a cache whose manifest records another input "
+                         "(mfcc: 161 x 20 MFCC frames; raw: 16000 x 1 waveform samples)")
     args = ap.parse_args(argv)
     if args.clock_scale is not None and args.arm not in TRANSPORT_ARMS:
         ap.error("--clock_scale is defined for the transport arm only")
@@ -815,6 +827,18 @@ def main(argv=None):
         raise SystemExit(f"REFUSING: cache split scheme is {scheme!r}, "
                          f"expected {args.expect_split_scheme!r}")
     Xtr, Ytr = data["train"]
+    args.seq_len, args.n_in, args.input_kind = RAW.input_spec(manifest)
+    if tuple(Xtr.shape[1:]) != (args.seq_len, args.n_in):
+        raise SystemExit(f"REFUSING: cache arrays {Xtr.shape[1:]} disagree with the "
+                         f"manifest input ({args.seq_len}, {args.n_in})")
+    if args.expect_input and args.input_kind != args.expect_input:
+        raise SystemExit(f"REFUSING: cache input is {args.input_kind!r}, "
+                         f"expected {args.expect_input!r}")
+    if args.input_kind != "mfcc" and (args.arm in TRANSPORT_ARMS or args.arm in TSS_ARMS):
+        # declared, not silently adapted: the transport disc map and the TSS
+        # initial timescales are defined on MFCC frames (docs/RAW_AUDIO_PILOT.md)
+        raise SystemExit(f"REFUSING: arm {args.arm!r} is not enabled for "
+                         f"{args.input_kind!r} input (raw-audio pilot: S5 arms only)")
     steps_per_epoch = Xtr.shape[0] // args.batch
     disc_info = None
     if args.arm in TRANSPORT_ARMS and args.input_map == "disc":
@@ -892,7 +916,8 @@ def main(argv=None):
                           counts=manifest["counts"],
                           file_list_sha256=manifest["file_list_sha256"],
                           feature_sha256=manifest["feature_sha256"],
-                          mfcc=manifest["mfcc"],
+                          mfcc=manifest.get("mfcc"), input=manifest.get("input"),
+                          standardization=manifest.get("standardization"),
                           split_seed=manifest["split_seed"]))
     write_config(run_dir, args, extra=meta_extra)
     print(f"[*] arm={args.arm} backend={backend} run_dir={run_dir}")

@@ -30,7 +30,7 @@ echo "smoke -> $ROOT ($N batches/epoch)"
 run() {  # run DIR GPU EPOCHS_THIS_PROCESS LOG FLAGS...
   local dir="$1" gpu="$2" ep="$3" log="$4"; shift 4
   env CUDA_VISIBLE_DEVICES="$gpu" JAX_PLATFORMS=cuda JAX_ENABLE_X64=0 \
-    "$PY" -u -m experiments.gp.rawat_benchmark --mode train --data_cache "$DISJOINT" \
+    "$PY" -u -m experiments.gp.rawat_benchmark --mode train --data_cache "$ARM_CACHE" \
     --run_dir "$dir" --seed 0 --epochs 300 --patience 20 --smoke_batches "$N" \
     --max_epochs_this_job "$ep" "$@" >> "$log" 2>&1
 }
@@ -40,7 +40,7 @@ for i in "${!A[@]}"; do
   name="$("$PY" -m experiments.transport.arms name --n_layers "$N_LAYERS" "$spec")"
   mapfile -t flags < <("$PY" -m experiments.transport.arms flags --n_layers "$N_LAYERS" "$spec")
   impl=reverse; [[ " ${flags[*]} " == *" --grad_impl streaming "* ]] && impl=streaming
-  d="$ROOT/$name"; log="$ROOT/logs/$name.log"; mkdir -p "$d"
+  d="$ROOT/$name"; log="$ROOT/logs/$name.log"; mkdir -p "$d"; ARM_CACHE="$(arm_cache "$spec")"
   echo "  GPU $gpu: $name ($impl)"
   ( set +e
     run "$d/split" "$gpu" 2 "$log" "${flags[@]}" && \

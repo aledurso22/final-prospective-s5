@@ -10,6 +10,14 @@ split, causal LayerNorm, per_step objective):
         (fractions like 1/4; one value for all lines, or a list cycled over the
         lines, line u -> entry u mod len). Name suffix -b1_4, -b1-1_2-1_4-1_8.
     tss:<rtrl|spatial>:<cells>
+    raw:<native_s5|alpha_p_s5>:<full|spatial>:<per_step|pooled>[@L<n>][:streaming]
+        RAW-WAVEFORM pilot (16000 x 1 samples, cache sc10_raw_speaker_disjoint,
+        --expect_input raw). The objective is explicit: per_step (mean over steps
+        of the per-step cross entropy) or pooled (Rawat's full-BPTT objective:
+        cross entropy of head(mean_t features), `--objective pooled_features`),
+        for BOTH rules. Gradient implementation: reverse mode (parallel scan;
+        accelerated) unless :streaming (spatial per_step only: the genuinely
+        streaming engine, profiled for its costs). Name raw-<family>-<rule>-L<n>-<obj>[-streaming].
 
 S5 shapes: width/state 64 (paper Table 2); depth from @L<n>, else --n_layers.
 
@@ -21,6 +29,7 @@ mode, unchanged.
 
     python -m experiments.transport.arms flags SPEC [--n_layers 2]   one flag per line
     python -m experiments.transport.arms name  SPEC [--n_layers 2]
+    python -m experiments.transport.arms input SPEC                  raw | mfcc (which cache)
     python -m experiments.transport.arms check SPEC...               exit 1 on a bad spec
 """
 import argparse
@@ -35,7 +44,24 @@ COMMON = ["--objective", "per_step", "--norm", "layer", "--final_norm", "layer",
 STREAMING = ["--grad_impl", "streaming"]
 
 
+RAW_COMMON = ["--norm", "layer", "--final_norm", "layer",
+              "--expect_split_scheme", "speaker_disjoint", "--expect_input", "raw"]
+RAW_OBJECTIVE = {"per_step": "per_step", "pooled": "pooled_features"}
+
+
 def parse(spec, n_layers=2, width=64):
+    m = re.fullmatch(r"raw:(native_s5|alpha_p_s5):(full|spatial):(per_step|pooled)"
+                     r"(?:@L([1-9]\d*))?(:streaming)?", spec)
+    if m:
+        fam, rule, obj, L, streaming = m.group(1), m.group(2), m.group(3), int(m.group(4) or n_layers), m.group(5)
+        if streaming and (rule != "spatial" or obj != "per_step"):
+            raise ValueError(f"{spec!r}: the streaming engine implements spatial per_step only")
+        return dict(name=f"raw-{fam}-{rule}-L{L}-{obj}" + ("-streaming" if streaming else ""),
+                    input="raw",
+                    flags=["--arm", fam, "--learning", rule, "--d_model", str(width),
+                           "--ssm_size", str(width), "--n_layers", str(L),
+                           "--objective", RAW_OBJECTIVE[obj]] + RAW_COMMON
+                    + (STREAMING if streaming else []))
     m = re.fullmatch(r"(native_s5|alpha_p_s5):(full|spatial)(?:@L([1-9]\d*))?", spec)
     if m:
         L = int(m.group(3) or n_layers)
@@ -71,7 +97,7 @@ def parse(spec, n_layers=2, width=64):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["flags", "name", "check"])
+    ap.add_argument("cmd", choices=["flags", "name", "check", "input"])
     ap.add_argument("specs", nargs="+")
     ap.add_argument("--n_layers", type=int, default=2)
     a = ap.parse_args(argv)
@@ -84,6 +110,8 @@ def main(argv=None):
         print("\n".join(parsed[0]["flags"]))
     elif a.cmd == "name":
         print(parsed[0]["name"])
+    elif a.cmd == "input":
+        print(parsed[0].get("input", "mfcc"))
     names = [p["name"] for p in parsed]
     if len(set(names)) != len(names):
         print(f"FAIL: duplicate arms {names}", file=sys.stderr)

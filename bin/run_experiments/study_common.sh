@@ -12,6 +12,8 @@ STUDY_REPO="$(cd "$STUDY_HERE/../.." && pwd -P)"
 : "${STUDY_TMP:=/Local/durso/tmp}"
 PY="$STUDY_VENV/bin/python"
 DISJOINT="$CACHE_ROOT/sc10_mfcc_speaker_disjoint"
+# raw-waveform cache of the alpha-P-S5 pilot (train + val only; experiments/raw_audio)
+RAW_DISJOINT="$CACHE_ROOT/sc10_raw_speaker_disjoint"
 export PYTHONPATH="$STUDY_REPO" XLA_PYTHON_CLIENT_PREALLOCATE=false
 export XLA_FLAGS="--xla_gpu_deterministic_ops=true" WANDB_MODE=offline
 # every check runs at the matmul precision TRAINING uses (runner default
@@ -30,6 +32,9 @@ export TMPDIR="$STUDY_TMP" JAX_COMPILATION_CACHE_DIR="$STUDY_TMP/jax-cache"
 # multipliers beta (c = beta c_original; s5/transport/line.py), everything else
 # identical; its control is the completed g0-priority transport run (beta = 1).
 # The mixed arm interleaves the lines: line u gets beta = (1, 1/2, 1/4, 1/8)[u mod 4].
+# raw-pilot: RAW WAVEFORM (16000 x 1), alpha-P S5 64/64/2 only, the two rules x the
+# two objectives (per_step; Rawat's pooled objective), reverse mode (parallel scan)
+# for all four; docs/RAW_AUDIO_PILOT.md. Not part of ALL_ARMS (needs the raw cache).
 group_arms() {   # group_arms NAME -> its arms (empty for an unknown name)
   case "$1" in
     g0-priority)          echo "transport:online:20 tss:rtrl:177 alpha_p_s5:spatial alpha_p_s5:full";;
@@ -38,7 +43,16 @@ group_arms() {   # group_arms NAME -> its arms (empty for an unknown name)
     g3-shallow-controls)  echo "tss:spatial:109 native_s5:structured native_s5:full@L1 tss:rtrl:10";;
     g4-matched-reference) echo "transport:online:20 tss:rtrl:177 native_s5:spatial@L1 transport:online:12:unit_circle";;
     g5-clock)             echo "transport:online:20:beta=1/2 transport:online:20:beta=1/4 transport:online:20:beta=1/8 transport:online:20:beta=1,1/2,1/4,1/8";;
+    raw-pilot)            echo "raw:alpha_p_s5:full:per_step raw:alpha_p_s5:spatial:per_step raw:alpha_p_s5:full:pooled raw:alpha_p_s5:spatial:pooled";;
   esac
+}
+group_profile_extra() {   # arms PROFILED (not trained) with a group: costs of other implementations
+  case "$1" in
+    raw-pilot) echo "raw:alpha_p_s5:spatial:per_step:streaming";;   # the genuinely streaming engine
+  esac
+}
+arm_cache() {   # arm_cache SPEC -> the cache its runner reads
+  case "$1" in raw:*) echo "$RAW_DISJOINT";; *) echo "$DISJOINT";; esac
 }
 PRIORITY_ARMS="$(group_arms g0-priority)"
 ALL_ARMS="$(group_arms g1-pilot-shallow) $(group_arms g2-pilot-s5) $(group_arms g3-shallow-controls) $(group_arms g4-matched-reference) $(group_arms g5-clock)"
