@@ -41,7 +41,7 @@ class TransportClassifier(nn.Module):
     #: floats): c = beta c_original. Not a parameter; None = the original clock.
     clock_scale: tuple = None
     #: "polarized" (the learner) or "conventional" (the two-payload comparator,
-    #: s5.transport.line.conventional_run; rule full only)
+    #: s5.transport.line.conventional_run; rules full and online)
     representation: str = "polarized"
 
     def setup(self):
@@ -51,8 +51,9 @@ class TransportClassifier(nn.Module):
             raise ValueError(f"unknown readout {self.readout!r}")
         if self.representation not in ("polarized", "conventional"):
             raise ValueError(f"unknown representation {self.representation!r}")
-        if self.representation == "conventional" and self.rule != "full":
-            raise ValueError("the conventional comparator trains with full BPTT only")
+        if self.representation == "conventional" and self.rule not in TL.CONVENTIONAL_RULES:
+            raise ValueError("the conventional comparator has rules full (BPTT) and "
+                             "online (its exact forward tangent)")
         if self.clock_scale is not None and len(self.clock_scale) != self.lines:
             raise ValueError("clock_scale needs one beta per line")
         self.steering = self.param(
@@ -73,7 +74,7 @@ class TransportClassifier(nn.Module):
         theta = self.steering.astype(x.dtype)
         beta = None if self.clock_scale is None else jnp.asarray(self.clock_scale, x.dtype)
         if self.representation == "conventional":
-            feat = TL.conventional_run(theta, X, Y, beta)         # (T, U, 24)
+            feat = TL.conventional_bank(theta, X, Y, self.rule, beta)   # (T, U, 24)
         else:
             feat = TL.bank(theta, X, Y, rule=self.rule, beta=beta)   # (T, U, 24)
         return feat.reshape(x.shape[0], self.lines * TL.FEATURES)
@@ -108,7 +109,7 @@ def count_params(params):
                 readout=sum(int(v.size) for v in leaves) - steering)
 
 
-def storage_scalars(lines, rule, T=161, n_in=20):
+def storage_scalars(lines, rule, T=161, n_in=20, representation="polarized"):
     """Per-sequence recurrent storage of the transport block, in scalars.
 
     Logical accounting of the implementation in `line.py` / `streaming_grad`:
@@ -118,10 +119,18 @@ def storage_scalars(lines, rule, T=161, n_in=20):
     (2 per line). Full BPTT keeps the forward registers of every tick for the
     reverse pass; the online rules keep none. The fixed projection (2 n_in
     per line) is a constant shared by all sequences.
+
+    representation "conventional" (the two-payload comparator): two transported
+    payload fields (24 per line), the exact steering tangent of both (24 per
+    line, rule online only), the previous payload (2 per line); no orientation.
     """
     forward = 24 * lines
-    credit = 12 * lines if rule == "online" else 0
-    other = 4 * lines
+    if representation == "conventional":
+        credit = 24 * lines if rule == "online" else 0
+        other = 2 * lines
+    else:
+        credit = 12 * lines if rule == "online" else 0
+        other = 4 * lines
     tape = 24 * lines * (T + 1) if rule == "full" else 0
     return dict(forward_registers=forward, credit_registers=credit,
                 payload_and_orientation=other, persistent=forward + credit + other,

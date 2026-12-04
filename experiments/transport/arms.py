@@ -18,9 +18,12 @@ split, causal LayerNorm, per_step objective):
         for BOTH rules. Gradient implementation: reverse mode (parallel scan;
         accelerated) unless :streaming (spatial per_step only: the genuinely
         streaming engine, profiled for its costs). Name raw-<family>-<rule>-L<n>-<obj>[-streaming].
-    raw:transport:<full|online|current|conventional>:<lines>:<per_step|pooled>:fe[:beta=<b>][:streaming]
+    raw:transport:<full|online|current|conventional|conventional_online>:<lines>:<per_step|pooled>:fe[:beta=<b>][:streaming]
         conventional = the matched two-payload comparator (no polarisation;
-        theta steers the clock only), trained with full BPTT.
+        theta steers the clock only), trained with full BPTT;
+        conventional_online = the same comparator trained with its exact
+        forward steering tangent (no reverse pass in time; equal gradients);
+        streaming: pooled only, like online/current.
         transport on the raw waveform behind the fixed acoustic front end (fe is
         required: docs/RAW_AUDIO_CAMPAIGN.md). beta defaults to 1/200 (the
         MFCC-selected 1/2 at 160 frames/s in physical time). Disc map.
@@ -84,7 +87,8 @@ def parse(spec, n_layers=2, width=64):
                            "--ssm_size", str(width), "--n_layers", str(L),
                            "--objective", RAW_OBJECTIVE[obj]] + RAW_COMMON
                     + (FRONTEND if fe else []) + (STREAMING if streaming else []))
-    m = re.fullmatch(r"raw:transport:(full|online|current|conventional):([1-9]\d*):(per_step|pooled):fe"
+    m = re.fullmatch(r"raw:transport:(full|online|current|conventional|conventional_online)"
+                     r":([1-9]\d*):(per_step|pooled):fe"
                      r"(?::beta=([0-9/.]+(?:,[0-9/.]+)*))?(:streaming)?", spec)
     if m:
         rule, lines, obj, beta, streaming = m.groups()
@@ -93,15 +97,20 @@ def parse(spec, n_layers=2, width=64):
         parse_clock_scale(beta, int(lines))                      # ValueError on a bad spec
         if streaming and (rule in ("full", "conventional") or obj != "pooled"):
             raise ValueError(f"{spec!r}: streaming transport with the front end is "
-                             "online/current, pooled")
+                             "online/current/conventional_online, pooled")
+        if rule == "conventional_online" and obj != "pooled":
+            raise ValueError(f"{spec!r}: the conventional tangent rule is prepared for "
+                             "the pooled objective")
+        conv = rule.startswith("conventional")
         return dict(name=f"raw-transport-{rule}-U{lines}-{obj}-fe-b"
                     + "-".join(v.replace("/", "_") for v in beta.split(","))
                     + ("-streaming" if streaming else ""),
                     input="raw",
                     flags=["--arm", "transport",
-                           "--learning", "full" if rule == "conventional" else rule,
+                           "--learning", {"conventional": "full",
+                                          "conventional_online": "online"}.get(rule, rule),
                            "--lines", lines, "--input_map", "disc", "--clock_scale", beta]
-                    + (["--representation", "conventional"] if rule == "conventional" else [])
+                    + (["--representation", "conventional"] if conv else [])
                     + ["--objective", RAW_OBJECTIVE[obj]] + RAW_COMMON + FRONTEND
                     + (STREAMING if streaming else []))
     m = re.fullmatch(r"raw:tss:(rtrl|spatial):([1-9]\d*):(per_step|pooled)(:fe)?(:streaming)?", spec)

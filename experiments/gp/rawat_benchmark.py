@@ -691,9 +691,10 @@ def executed_storage(args):
                     implementation="streaming", **streaming_buffers(args))
     T = input_shape(args)[0]
     if args.arm in TRANSPORT_ARMS:
-        c = TM.storage_scalars(args.lines, args.learning, T, input_shape(args)[1])
+        c = TM.storage_scalars(args.lines, args.learning, T, input_shape(args)[1],
+                               getattr(args, "representation", "polarized"))
         tape = (c["reverse_tape"] if args.learning == "full"
-                else 24 * args.lines * T)       # custom VJP keeps b*w of every frame
+                else 24 * args.lines * T)       # custom VJP keeps the response of every frame
         return dict(recurrent=c["forward_registers"] + c["payload_and_orientation"],
                     credit=0, time_indexed=tape, implementation="reverse",
                     note="custom VJP / BPTT: a per-frame buffer is kept for the "
@@ -716,7 +717,8 @@ def arm_state_counts(args):
     if args.arm in TRANSPORT_ARMS:
         T, n_in = input_shape(args)
         return TM.storage_scalars(args.lines, args.learning, T,
-                                  FE.BANDS if frontend_constants(args) is not None else n_in)
+                                  FE.BANDS if frontend_constants(args) is not None else n_in,
+                                  getattr(args, "representation", "polarized"))
     if args.arm in TSS_ARMS:
         if args.learning == "rtrl":
             return dict(SR.persistent_scalars(args.cells, input_shape(args)[1], 2),

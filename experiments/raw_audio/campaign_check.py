@@ -23,7 +23,9 @@ Sections
     transport U20 behind the front end, beta = 1/200, disc map (pooled):
       online / current streams (front end per tick) vs their custom VJP;
       online stream vs full BPTT (the exact identity);
-      full and the conventional two-payload comparator: finite differences
+      full and the conventional two-payload comparator: finite differences;
+      the conventional comparator's exact tangent (rule online): its stream and
+      its custom VJP vs its full BPTT
     float32 against float64 for every gradient (the same parameters, data,
     masks and front-end constants)
   memory     XLA plan of the runner's compiled training step (batch 32) at
@@ -63,7 +65,7 @@ LS = 0.1
 LINES, BETA = 20, "1/200"
 CELLS_RAW, CELLS_FE = 218, 170
 PARAMS = {"tss/raw/218": 48922, "tss/fe/170": 48854, "transport/fe": 50974,
-          "transport/fe/conventional": 50974}
+          "transport/fe/conventional": 50974, "transport/fe/conventional/U16": 44634}
 
 
 class sequential:
@@ -82,10 +84,11 @@ def tss_model(rule, obj, cells, fc=None):
                           final_norm="layer", cells=cells, batched=False, n_in=1, frontend=fc)
 
 
-def tr_model(rule, fc, scale, representation="polarized"):
+def tr_model(rule, fc, scale, representation="polarized", lines=LINES):
     return RB.build_model("transport", 64, 64, 1, True, learning=rule, objective="pooled_features",
-                          norm="layer", final_norm="layer", lines=LINES, input_map="disc",
-                          disc_scale=scale, batched=False, n_in=1, clock_scale=BETA,
+                          norm="layer", final_norm="layer", lines=lines, input_map="disc",
+                          disc_scale=scale, batched=False, n_in=1,
+                          clock_scale=BETA,
                           frontend=fc, representation=representation)
 
 
@@ -134,7 +137,9 @@ def section_params(fc):
     models = {"tss/raw/218": tss_model("rtrl", "pooled_features", CELLS_RAW),
               "tss/fe/170": tss_model("rtrl", "pooled_features", CELLS_FE, fc),
               "transport/fe": tr_model("online", fc, [1.0] * LINES),
-              "transport/fe/conventional": tr_model("full", fc, [1.0] * LINES, "conventional")}
+              "transport/fe/conventional": tr_model("full", fc, [1.0] * LINES, "conventional"),
+              "transport/fe/conventional/U16": tr_model("online", fc, [1.0] * 16, "conventional",
+                                                        16)}
     out = {k: sum(int(v.size) for v in jax.tree_util.tree_leaves(init_params(m)))
            for k, m in models.items()}
     return dict(counts=out, expected=PARAMS, ok=out == PARAMS)
@@ -219,7 +224,7 @@ def transport_block(ctx, fc, scale, x, y, mk, fd_dirs):
     rec, G = {}, {}
     params = ctx.params("tr", tr_model("online", fc, scale))
     for rule, rep in (("online", "polarized"), ("current", "polarized"), ("full", "polarized"),
-                      ("full", "conventional")):
+                      ("full", "conventional"), ("online", "conventional")):
         k = f"transport/fe/{rule}" + ("/conventional" if rep == "conventional" else "")
         m = tr_model(rule, fc, scale, rep)
         t0 = time.time()
@@ -234,7 +239,7 @@ def transport_block(ctx, fc, scale, x, y, mk, fd_dirs):
             r["stream_s"] = time.time() - t0
             r["stream_vs_reverse"] = ctx.check(f"{k} stream vs custom VJP", g_s, g)
             r["float32_vs_float64_stream"] = ctx.f32(f"{k}/stream", g_s)
-            G[f"{rule}/stream"] = g_s
+            G[k + "/stream"] = g_s
         r["float32_vs_float64_reverse"] = ctx.f32(f"{k}/reverse", g)
         if X64 and rule == "full":
             lf = jax.jit(lambda p, m=m: reverse(m, p, x, y, mk, "pooled_features")[0])
@@ -242,7 +247,14 @@ def transport_block(ctx, fc, scale, x, y, mk, fd_dirs):
         G[k] = g
         rec[k] = r
     rec["transport/fe/online"]["stream_vs_full_bptt"] = ctx.check(
-        "transport online stream vs full BPTT", G["online/stream"], G["transport/fe/full"])
+        "transport online stream vs full BPTT", G["transport/fe/online/stream"], G["transport/fe/full"])
+    rc = rec["transport/fe/online/conventional"]
+    rc["custom_vjp_vs_full_bptt"] = ctx.check(
+        "conventional online custom VJP vs full BPTT", G["transport/fe/online/conventional"],
+        G["transport/fe/full/conventional"])
+    rc["stream_vs_full_bptt"] = ctx.check(
+        "conventional online stream vs full BPTT", G["transport/fe/online/conventional/stream"],
+        G["transport/fe/full/conventional"])
     nrm = lambda a: float(jnp.linalg.norm(a))
     ex = G["transport/fe/full"]["steering"]
     rec["transport/fe/current"]["steering_differs_from_exact_rel"] = (
@@ -302,6 +314,9 @@ EXECUTED = [
     "raw:transport:online:20:pooled:fe", "raw:transport:current:20:pooled:fe",
     "raw:transport:online:20:pooled:fe:streaming", "raw:transport:current:20:pooled:fe:streaming",
     "raw:transport:full:20:pooled:fe", "raw:transport:conventional:20:pooled:fe",
+    "raw:transport:conventional_online:20:pooled:fe",
+    "raw:transport:conventional_online:20:pooled:fe:streaming",
+    "raw:transport:conventional_online:16:pooled:fe:streaming",
     "raw:alpha_p_s5:full:pooled:fe", "raw:alpha_p_s5:spatial:pooled:fe",
 ]
 

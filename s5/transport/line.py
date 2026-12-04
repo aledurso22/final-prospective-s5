@@ -204,6 +204,95 @@ def conventional_run(theta, X, Y, beta=None):
     return feat
 
 
+def conventional_tangent_step(field, sens, q, px, py, lastx, lasty):
+    """One tick of the conventional comparator together with its EXACT steering
+    tangent sens = d field / d theta (forward mode; nothing indexed by time).
+
+    The comparator's update is linear in the field, with theta entering only
+    through the clock coefficients (c, wa, wc):
+
+        F' = F + c delta(F) + wa dA(F) + wc dC(F)        (inflow from the payloads)
+        S' = S + c delta0(S) + wa dA0(S) + wc dC0(S)     (no inflow: payloads are fixed)
+               + d delta(F) + dwa dA(F) + dwc dC(F)
+
+    with d, dwa, dwc = dc/dtheta, dwa/dtheta, dwc/dtheta exactly as `clock` returns
+    them (also under a fixed beta). The field and feature are those of
+    `conventional_step` (called unchanged, so the forward pass is bit-identical).
+    Returns (new field, new sens, feature (..., 24), response (..., 24) =
+    d feature / d theta)."""
+    new, feature = conventional_step(field, q, px, py, lastx, lasty)
+    c, wa, wc, d, dwa, dwc = (jnp.asarray(v)[..., None, None] for v in q[:6])
+
+    def parts(F, bprev, bmean):
+        ra = jnp.concatenate([F[..., 1:, :] - F[..., :-1, :], jnp.zeros_like(F[..., :1, :])], -2)
+        lc = _shift_in(bprev, F) - F
+        delta = _shift_in(bmean, F) - F
+        dA = _shift_in(jnp.zeros_like(bprev), ra) - ra
+        dC = _shift_in(jnp.zeros_like(bprev), lc) - lc
+        return delta, dA, dC
+
+    bprev = jnp.stack([px, py], -1)
+    bmean = jnp.stack([.5 * (px + lastx), .5 * (py + lasty)], -1)
+    delta, dA, dC = parts(field, bprev, bmean)
+    zero = jnp.zeros_like(bprev)
+    s_delta, s_dA, s_dC = parts(sens, zero, zero)
+    sens = (sens + c * s_delta + wa * s_dA + wc * s_dC
+            + d * delta + dwa * dA + dwc * dC)
+    return new, sens, feature, sens.reshape(*sens.shape[:-2], FEATURES)
+
+
+def conventional_run_tangent(theta, X, Y, beta=None):
+    """Features (T, U, 24) of `conventional_run` and their exact theta-tangents
+    (T, U, 24), in one forward sweep."""
+    T, U = X.shape
+    PX, PY = payload(X), payload(Y)
+
+    def body(carry, inp):
+        field, sens, lx, ly = carry
+        x, y, px, py = inp
+        field, sens, f, r = conventional_tangent_step(
+            field, sens, clock(theta, x, y, False, beta), px, py, lx, ly)
+        return (field, sens, px, py), (f, r)
+
+    z = jnp.zeros((U, NC, 2), X.dtype)
+    _, (feat, resp) = jax.lax.scan(body, (z, z, PX[0], PY[0]), (X, Y, PX, PY))
+    return feat, resp
+
+
+@jax.custom_vjp
+def _conventional_online(theta, X, Y, beta):
+    return conventional_run(theta, X, Y, beta)
+
+
+def _conventional_online_fwd(theta, X, Y, beta):
+    feat, resp = conventional_run_tangent(theta, X, Y, beta)
+    return feat, (resp, X, Y, beta)
+
+
+def _conventional_online_bwd(res, g):
+    resp, X, Y, beta = res
+    # fixed sensory inputs and fixed clock multipliers: no gradient is claimed
+    return (jnp.einsum("tuj,tuj->u", g, resp), jnp.zeros_like(X), jnp.zeros_like(Y),
+            None if beta is None else jnp.zeros_like(beta))
+
+
+_conventional_online.defvjp(_conventional_online_fwd, _conventional_online_bwd)
+
+#: learning rules of the conventional comparator: "full" = autodiff (BPTT) of
+#: `conventional_run`; "online" = its exact forward tangent (custom VJP, no
+#: reverse pass in time; the same gradient as "full")
+CONVENTIONAL_RULES = ("full", "online")
+
+
+def conventional_bank(theta, X, Y, rule="full", beta=None):
+    """Conventional features (T, U, 24) whose theta-gradient follows `rule`."""
+    if rule == "full":
+        return conventional_run(theta, X, Y, beta)
+    if rule == "online":
+        return _conventional_online(theta, X, Y, beta)
+    raise ValueError(f"conventional rule must be one of {CONVENTIONAL_RULES}")
+
+
 def _features_full(theta, X, Y, frozen, beta=None):
     return run(theta, X, Y, registers=2, frozen=frozen, beta=beta)[0]
 

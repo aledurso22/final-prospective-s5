@@ -25,6 +25,9 @@ df_t/dp comes from the rule's own forward credit, exactly as in the per-step
 streams:
   transport online   b w_t (the historical register; s5.transport.line)
   transport current  the current-write-only response (registers = 2)
+  conventional       the conventional two-payload comparator's exact steering
+                     tangent d field / d theta (s5.transport.line.
+                     conventional_tangent_step; rule online)
   TSS rtrl           structured per-cell sensitivities (s5.structured.rtrl)
   TSS spatial        the one-frame (truncated) sensitivities: the carried state
                      is a constant, exactly the stop-gradient surrogate of
@@ -129,6 +132,9 @@ def transport_pooled_grad(params, x, y, cfg, P, rule="online", label_smoothing=0
     sequence's logits. One forward sweep; nothing indexed by time is stored."""
     if rule not in ("online", "current"):
         raise ValueError("the pooled transport stream implements rules online and current")
+    conventional = cfg.get("representation", "polarized") == "conventional"
+    if conventional and rule != "online":
+        raise ValueError("the conventional comparator's stream is its exact tangent (rule online)")
     registers = 3 if rule == "online" else 2
     theta = params["steering"].astype(x.dtype)
     hp = {k: v for k, v in params.items() if k != "steering"}
@@ -157,8 +163,12 @@ def transport_pooled_grad(params, x, y, cfg, P, rule="online", label_smoothing=0
         sc, vt = src(sc, xt)
         xx, yy = proj(vt)
         px, py = TL.payload(xx), TL.payload(yy)
-        field, f, r = TL.step(field, TL.clock(theta, xx, yy, beta=beta), ac, as_, px, py,
-                              lx, ly, registers)
+        q = TL.clock(theta, xx, yy, beta=beta)
+        if conventional:                  # field = (payload fields, their tangent)
+            F, S, f, r = TL.conventional_tangent_step(field[0], field[1], q, px, py, lx, ly)
+            field = (F, S)
+        else:
+            field, f, r = TL.step(field, q, ac, as_, px, py, lx, ly, registers)
         f = f.reshape(-1)
         xhat, sigma, z = ln_frame(hp, f)
         w = xhat @ Ks
@@ -169,7 +179,10 @@ def transport_pooled_grad(params, x, y, cfg, P, rule="online", label_smoothing=0
 
     acc0 = dict(J=jnp.zeros((U, D), x.dtype), xhat=jnp.zeros((Fdim,), x.dtype),
                 z=jnp.zeros((D,), x.dtype))
-    field0 = jnp.zeros((U, TL.NC, registers), x.dtype)
+    if conventional:
+        field0 = (jnp.zeros((U, TL.NC, 2), x.dtype), jnp.zeros((U, TL.NC, 2), x.dtype))
+    else:
+        field0 = jnp.zeros((U, TL.NC, registers), x.dtype)
     (_, _, _, _, acc), _ = jax.lax.scan(
         tick, (field0, TL.payload(X0), TL.payload(Y0), src0, acc0), x)
     loss, logits, g_mlp, g = pooled_tail(hp, acc["z"] / T, dropout_mask, y, label_smoothing)

@@ -63,7 +63,10 @@ group_profile_extra() {   # arms PROFILED (not trained) with a group: costs of o
     raw-pilot) echo "raw:alpha_p_s5:spatial:per_step:streaming";;   # the genuinely streaming engine
     # genuinely streaming execution of the same gradients (front end per tick)
     raw-c1) echo "raw:transport:online:20:pooled:fe:streaming raw:transport:current:20:pooled:fe:streaming raw:tss:rtrl:218:pooled:streaming raw:tss:spatial:218:pooled:streaming";;
-    raw-c2) echo "raw:tss:rtrl:170:pooled:fe:streaming raw:tss:spatial:170:pooled:fe:streaming";;
+    # + the conventional comparator's exact streaming differentiation (its tangent
+    #   rule) at U20 (parameter-matched) and U16 (persistent-state-matched to
+    #   polarized online U20: 800 reals per sequence each)
+    raw-c2) echo "raw:tss:rtrl:170:pooled:fe:streaming raw:tss:spatial:170:pooled:fe:streaming raw:transport:conventional_online:20:pooled:fe:streaming raw:transport:conventional_online:16:pooled:fe:streaming";;
   esac
 }
 # every raw-campaign arm and its streaming profile, integrated by the gate

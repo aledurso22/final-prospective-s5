@@ -197,8 +197,60 @@ def test_conventional_comparator_is_matched_and_its_gradient_is_exact():
               - lf(jax.tree_util.tree_map(lambda a, b: a - eps * b, pc, v))) / (2 * eps)
         an = sum(jnp.vdot(a, b) for a, b in zip(jax.tree_util.tree_leaves(g), jax.tree_util.tree_leaves(v)))
         assert abs(float(fd - an)) <= 1e-6 * abs(float(an))
-    with pytest.raises(ValueError, match="full BPTT only"):
-        init(transport("online", x, "conventional"), x)
+    with pytest.raises(ValueError, match="rules full"):
+        init(transport("current", x, "conventional"), x)
+
+
+# -- the conventional comparator's exact streaming differentiation ------------------------
+
+@pytest.mark.parametrize("beta", [None, 0.2])
+def test_conventional_tangent_is_the_exact_jvp(beta):
+    """The forward-mode register equals jax.jvp of the conventional forward,
+    line by line; the forward itself is unchanged (bit-identical)."""
+    U, T = 4, 90
+    k = jax.random.split(jax.random.PRNGKey(4), 3)
+    X = .7 * jnp.tanh(jax.random.normal(k[0], (T, U), DT))
+    Y = .7 * jnp.tanh(jax.random.normal(k[1], (T, U), DT))
+    th = TL.init_theta(k[2], U, DT)
+    b = None if beta is None else jnp.full((U,), beta, DT)
+    feat, resp = TL.conventional_run_tangent(th, X, Y, b)
+    assert bool(jnp.array_equal(feat, TL.conventional_run(th, X, Y, b)))
+    jv = jnp.stack([jax.jvp(lambda t: TL.conventional_run(t, X, Y, b), (th,),
+                            (jnp.eye(U, dtype=DT)[u],))[1][:, u] for u in range(U)], 1)
+    assert rel(resp, jv) <= EXACT
+    g = jax.random.normal(k[0], feat.shape, DT)
+    full = jax.grad(lambda t: jnp.vdot(g, TL.conventional_bank(t, X, Y, "full", b)))(th)
+    online = jax.grad(lambda t: jnp.vdot(g, TL.conventional_bank(t, X, Y, "online", b)))(th)
+    assert rel(online, full) <= EXACT
+
+
+def test_conventional_online_custom_vjp_and_stream_equal_full_bptt():
+    """Model level, behind the front end: the custom VJP (accelerated) and the
+    genuinely streaming pooled engine give the full-BPTT gradient."""
+    x, y, mk = wave(T=80)
+    mf, mo = transport("full", x, "conventional"), transport("online", x, "conventional")
+    p = init(mf, x)
+    l0, g0, lg0 = reverse(mf, p, x, y, mk)
+    l1, g1, lg1 = reverse(mo, p, x, y, mk)
+    assert abs(float(l1 - l0)) <= EXACT * abs(float(l0)) and rel(g1, g0) <= EXACT
+    inner, fc = FE.unwrap(mo)
+    l2, g2, lg2 = ST.grad_fn("transport", inner, frontend=fc)(p, x, y, mk, LS)
+    assert abs(float(l2 - l0)) <= EXACT * abs(float(l0))
+    assert rel(g2, g0) <= EXACT and rel(lg2, lg0) <= EXACT
+    inner_f, _ = FE.unwrap(mf)
+    with pytest.raises(ValueError, match="rule online"):
+        ST.grad_fn("transport", inner_f, frontend=fc)(p, x, y, mk, LS)
+
+
+def test_conventional_stream_storage():
+    x, _, _ = wave()
+    inner, _ = FE.unwrap(transport("online", x, "conventional", lines=4))
+    st = ST.persistent_scalars("transport", inner, FE.BANDS)
+    assert st["recurrent"] == 4 * (24 + 2) and st["credit"] == 4 * 24
+    pol, _ = FE.unwrap(transport("online", x, lines=4))
+    sp = ST.persistent_scalars("transport", pol, FE.BANDS)
+    assert sp["recurrent"] == 4 * (24 + 4) and sp["credit"] == 4 * 12
+    assert st["pooled_objective"] == sp["pooled_objective"]
 
 
 # -- grammar, runner, accounting ---------------------------------------------------------
@@ -210,10 +262,16 @@ def test_grammar():
     assert f[f.index("--clock_scale") + 1] == "1/200" and f[f.index("--frontend") + 1] == FE.NAME
     c = AR.parse("raw:transport:conventional:20:pooled:fe")["flags"]
     assert c[c.index("--learning") + 1] == "full" and c[c.index("--representation") + 1] == "conventional"
+    o = AR.parse("raw:transport:conventional_online:16:pooled:fe:streaming")
+    assert o["name"] == "raw-transport-conventional_online-U16-pooled-fe-b1_200-streaming"
+    f = o["flags"]
+    assert f[f.index("--learning") + 1] == "online" and f[f.index("--representation") + 1] == "conventional"
+    assert f[f.index("--grad_impl") + 1] == "streaming"
     assert AR.parse("raw:tss:rtrl:170:pooled:fe")["name"] == "raw-tss-rtrl-P170-pooled-fe"
     assert AR.parse("raw:alpha_p_s5:full:pooled:fe")["name"] == "raw-alpha_p_s5-full-L2-pooled-fe"
     for bad in ("raw:transport:online:20:pooled", "raw:transport:full:20:pooled:fe:streaming",
                 "raw:transport:conventional:20:pooled:fe:streaming",
+                "raw:transport:conventional_online:20:per_step:fe",
                 "raw:alpha_p_s5:spatial:per_step:fe:streaming", "raw:tss:rtrl:5:per_step:fe:streaming"):
         with pytest.raises(ValueError):
             AR.parse(bad)
@@ -231,6 +289,8 @@ def _small(spec):
                                   "raw:transport:online:20:pooled:fe:streaming",
                                   "raw:transport:current:20:pooled:fe:streaming",
                                   "raw:transport:conventional:20:pooled:fe",
+                                  "raw:transport:conventional_online:20:pooled:fe",
+                                  "raw:transport:conventional_online:20:pooled:fe:streaming",
                                   "raw:tss:rtrl:170:pooled:fe:streaming",
                                   "raw:alpha_p_s5:full:pooled:fe"])
 def test_runner_end_to_end(tmp_path, spec):

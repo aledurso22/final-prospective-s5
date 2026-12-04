@@ -77,7 +77,11 @@ def transport_grads(model, params, x, y, masks, label_smoothing, frontend=None):
     if frontend is not None and model.readout != "pooled_features":
         raise ValueError("the streaming front end is implemented for the pooled objective")
     cfg = dict(input_map=model.input_map, disc_scale=model.disc_scale,
-               clock_scale=model.clock_scale)
+               clock_scale=model.clock_scale, representation=model.representation)
+    if model.representation == "conventional" and (model.readout != "pooled_features"
+                                                   or model.rule != "online"):
+        raise ValueError("the conventional comparator streams its exact tangent "
+                         "(rule online) under the pooled objective only")
     if model.readout == "pooled_features":
         if model.rule not in STREAMING_RULES_POOLED["transport"]:
             raise ValueError("pooled streaming transport = rule online or current")
@@ -233,7 +237,8 @@ def persistent_scalars(arm, model, n_in=20):
     the parameter-sized gradient accumulators that every implementation has)."""
     pooled = getattr(model, "readout", None) == "pooled_features"
     if arm == "transport":
-        c = TM.storage_scalars(model.lines, model.rule if pooled else "online")
+        c = TM.storage_scalars(model.lines, model.rule if pooled else "online",
+                               representation=getattr(model, "representation", "polarized"))
         out = dict(recurrent=c["forward_registers"] + c["payload_and_orientation"],
                    credit=c["credit_registers"], total=c["persistent"], time_indexed=0)
         if pooled:
