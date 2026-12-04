@@ -81,8 +81,11 @@ class sequential:
 
 
 def tss_model(rule, obj, cells, fc=None):
+    # behind the front end: the campaign's physical time scale (arms.RAW_TSS_TIME_SCALE)
+    from experiments.transport.arms import RAW_TSS_TIME_SCALE
     return RB.build_model("tss", 64, 64, 1, True, learning=rule, objective=obj, norm="layer",
-                          final_norm="layer", cells=cells, batched=False, n_in=1, frontend=fc)
+                          final_norm="layer", cells=cells, batched=False, n_in=1, frontend=fc,
+                          tss_time_scale=float(RAW_TSS_TIME_SCALE) if fc is not None else 1.0)
 
 
 def tr_model(rule, fc, scale, representation="polarized", lines=LINES):
@@ -344,7 +347,8 @@ def spec_args(spec, T, stats):
                      disc_scale=[1.0] * lines if lines else None,
                      clock_scale=kv.get("clock_scale"),
                      representation=kv.get("representation", "polarized"),
-                     frontend=kv.get("frontend", "none"), frontend_stats=stats)
+                     frontend=kv.get("frontend", "none"), frontend_stats=stats,
+                     tss_time_scale=float(kv.get("tss_time_scale", 1.0)))
 
 
 def executed_step(spec, T, stats, B=32):

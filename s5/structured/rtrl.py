@@ -144,9 +144,10 @@ READOUT = ("readout_norm", "readout_proj", "mlp_in", "mlp_out")
 
 # -- adapters ----------------------------------------------------------------------
 
-def tss_problem(mask=None, smoothing=0.1, with_logits=False, n_classes=10):
+def tss_problem(mask=None, smoothing=0.1, with_logits=False, n_classes=10, time_scale=1.0):
     """mask: per-sequence dropout multiplier of the readout (None = no dropout);
-    with_logits: also return the per-sequence SUM of the frame logits."""
+    with_logits: also return the per-sequence SUM of the frame logits;
+    time_scale: s5.tss.model.coefficients."""
     from s5.tss import model as TM
 
     def post_loss(post, s_re, s_im, z, aux, y, T):
@@ -155,7 +156,7 @@ def tss_problem(mask=None, smoothing=0.1, with_logits=False, n_classes=10):
         loss = _ce(logits, y, smoothing) / T
         return (loss, logits) if with_logits else loss
 
-    return dict(coef=lambda r: TM.coefficients(r["log_tau"], r["omega"], r["W"]),
+    return dict(coef=lambda r: TM.coefficients(r["log_tau"], r["omega"], r["W"], time_scale),
                 pole_keys=("log_tau", "omega"), input_key="W",
                 pre=lambda xt: (xt, None), post_loss=post_loss,
                 aux_out=with_logits, aux_shape=(n_classes,))

@@ -267,7 +267,7 @@ def test_grammar():
     f = o["flags"]
     assert f[f.index("--learning") + 1] == "online" and f[f.index("--representation") + 1] == "conventional"
     assert f[f.index("--grad_impl") + 1] == "streaming"
-    assert AR.parse("raw:tss:rtrl:170:pooled:fe")["name"] == "raw-tss-rtrl-P170-pooled-fe"
+    assert AR.parse("raw:tss:rtrl:170:pooled:fe")["name"] == "raw-tss-rtrl-P170-pooled-fe-ts100"
     assert AR.parse("raw:alpha_p_s5:full:pooled:fe")["name"] == "raw-alpha_p_s5-full-L2-pooled-fe"
     for bad in ("raw:transport:online:20:pooled", "raw:transport:full:20:pooled:fe:streaming",
                 "raw:transport:conventional:20:pooled:fe:streaming",

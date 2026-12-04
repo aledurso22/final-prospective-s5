@@ -11,7 +11,7 @@ All under Rawat's pooled objective, CE(head(mean_t proj(LN(f_t)))). "fe" = the f
 | family | input | params | exact historical credit | truncated control | other |
 |---|---|---|---|---|---|
 | TSS, 218 cells | raw sample (n_in = 1) | 48,922 | prospective RTRL (`rtrl`) | spatial-only (`spatial`) | — |
-| TSS, 170 cells | fe (n_in = 20) | 48,854 | `rtrl` | `spatial` | — |
+| TSS, 170 cells | fe (n_in = 20), MFCC physical time scales (§3.6) | 48,854 | `rtrl` | `spatial` | — |
 | transport, 20 lines, β = 1/200 | fe | 50,974 | exact online (`online`, w register) | current-write-only (`current`) | full BPTT (`full`): exactness control |
 | conventional two-payload transport, 20 lines, β = 1/200 | fe | 50,974 | full BPTT | — | representation comparator (§3.4) |
 | αP-S5 64/64/2 | fe | 50,122 | full BPTT | `spatial` | separates front-end from learning-rule benefit (compare the raw-pilot pooled arms) |
@@ -152,6 +152,23 @@ Total persistent storage of the conventional stream is 138 U + 64 reals. Polariz
 | equal total storage | recurrent + credit + pooled accumulators | 18 (later) | 2,548 | 2,624 | params 47,804; recurrent + credit 900 |
 
 All three exclude the shared input-side buffers (front end 60, input sample 1 online / clip 16,000 held), which are identical for every transport arm.
+
+### 3.6 TSS behind the front end keeps its MFCC physical time scales (raw-c2)
+
+**raw-c1 result (seed 0, kept as the unadapted raw-waveform baseline):** TSS-218 on the bare sample reached 37.08 % (rtrl) and 30.03 % (spatial), against 92.65 % for TSS on MFCC and 93.98 % for αP-S5 on raw. Two causes, neither an implementation error (the same code reaches 92.65 % on MFCC; the C++ oracle and stream-vs-reverse checks pass):
+1. **Structural.** One linear complex layer, LayerNorm and mean pooling: LN is odd, so the input-dependent part of the pooled vector is mean_t x̂_t, an odd first-order statistic of a zero-mean waveform. No energy or envelope feature can be formed before pooling. The front end (rectified log envelopes) removes this cause.
+2. **Time scales.** TSS's initialisation and pole clip are per tick. At 16 kHz they give τ of 0.06–6.25 ms at init and at most 25 ms (the clip), against 6.25–625 ms and 2.5 s at 160 MFCC frames/s. Transport's clock had been matched to physical time (β = 1/200, §3.3); TSS had not.
+
+**Correction (raw-c2, both TSS arms behind envelope20):** `--tss_time_scale 100` (`arms.RAW_TSS_TIME_SCALE` = 16000 / 160 samples per MFCC frame). The parameters keep their MFCC-frame meaning and one tick is 1/100 frame (`s5/tss/model.py::coefficients`):
+
+    a_tick = exp(-log_tau) / 100,   A = exp(-a_tick (1 + i omega)),   B = (1 - A) / (1 + i omega)
+
+- τ = 100 exp(log τ) samples: 6.25–625 ms at init, at most 2.52 s under the unchanged clip `LOG_TAU_BOUNDS` (both in physical time, as on MFCC).
+- Rotation per tick = omega a_tick. omega is the dimensionless rotation per time constant, so it is NOT rescaled a second time: the physical rotation rate stays ±20 Hz at init (0.8 rad per MFCC frame).
+- ZOH over one tick and the steady-state gain B / (1 − A) = W / (1 + i omega) are unchanged.
+- Initialisation (the same draws and values), the clip, the optimizer groups (no weight decay on log τ, omega) and the rtrl / spatial rules are unchanged.
+- Exactness check (`tests/test_tss_time_scale.py`): with each frame held for s ticks, the scaled layer read once per frame equals the original layer on the frames, since ZOH is exact for held input.
+- Unchanged and bit-identical to c0e3ee9 (loss, gradient norm and XLA memory of the runner's integration step): the MFCC TSS arms (`tss:rtrl:177`, `tss:spatial:109`, `tss:rtrl:10`) and raw-c1's `raw:tss:*:218:pooled`. Run names gain `-ts100` (e.g. `raw-tss-rtrl-P170-pooled-fe-ts100`).
 
 ## 4. Validation at T = 16000 (`experiments/raw_audio/campaign_check.py`)
 

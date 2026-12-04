@@ -194,7 +194,7 @@ def transport_pooled_grad(params, x, y, cfg, P, rule="online", label_smoothing=0
 # -- TSS ---------------------------------------------------------------------------
 
 def tss_pooled_grad(rec, post, x, y, rule="rtrl", label_smoothing=0.1, dropout_mask=None,
-                    frontend=None):
+                    frontend=None, time_scale=1.0):
     """Loss, gradient and logits of ONE sequence of the TSS layer under the
     pooled objective. rule rtrl: exact (forward sensitivities through the
     recurrence); rule spatial: the one-frame truncation (TSS spatial-only).
@@ -202,7 +202,7 @@ def tss_pooled_grad(rec, post, x, y, rule="rtrl", label_smoothing=0.1, dropout_m
     from s5.tss import model as TSSM
     if rule not in ("rtrl", "spatial"):
         raise ValueError("rule must be rtrl or spatial")
-    coef = lambda r: TSSM.coefficients(r["log_tau"], r["omega"], r["W"])
+    coef = lambda r: TSSM.coefficients(r["log_tau"], r["omega"], r["W"], time_scale)
     A, Bbar = coef(rec)
     pole_keys = ("log_tau", "omega")
     dA, dB = {}, {}

@@ -26,6 +26,21 @@ per-cell forward sensitivities and is verified equal to it. "spatial" - TSS
 prospective spatial-only learning: the carried state is a constant in the
 gradient (sensitivities restart every frame; reaching.cpp ReducedTSS spatial).
 
+Physical time (`time_scale`, default 1 = every earlier run, unchanged). The
+archive's ranges are per FRAME. On a finer clock with `time_scale` ticks per
+reference frame (raw audio behind the front end: 16000 / 160 = 100 samples per
+MFCC frame) the parameters keep their reference-frame meaning and one tick is
+1/time_scale frame:
+
+    a_tick = exp(-log_tau) / time_scale,  A = exp(-a_tick d),  B = (1 - A)/d
+
+so tau (= time_scale exp(log_tau) ticks) and the rotation rate (omega a_tick
+rad/tick; omega is the dimensionless rotation per time constant, NOT rescaled)
+are the reference ones in physical time; the ZOH form over one tick and the
+steady-state gain B/(1 - A) = W/d are unchanged. Initialisation, the clip
+`LOG_TAU_BOUNDS` and the optimizer groups act on the same reference-unit
+parameters and are therefore unchanged as well.
+
 Equivalence with a native S5 ZOH layer: lambda = -(1 + i omega)/tau, Delta = 1,
 B_tilde = W / tau gives exactly A = exp(Lambda Delta), B_bar = (A-1)/Lambda
 B_tilde (tests/test_structured.py).
@@ -44,18 +59,21 @@ RULES = ("rtrl", "spatial")
 LOG_TAU_BOUNDS = (-2.0, 6.0)       #: the archive's pole clipping (model.adam)
 
 
-def coefficients(log_tau, omega, W):
-    """(A (P,), B_bar (P, n)) of the executed discrete update."""
+def coefficients(log_tau, omega, W, time_scale=1.0):
+    """(A (P,), B_bar (P, n)) of the executed discrete update; time_scale ticks
+    per reference frame (see the module docstring)."""
     a = jnp.exp(-log_tau)
+    if time_scale != 1.0:                 # 1.0: the original program, untouched
+        a = a / time_scale
     d = 1. + 1j * omega
     A = jnp.exp(-a * d)
     B = (1. - A) / d
     return A, B[:, None] * (W[..., 0] + 1j * W[..., 1])
 
 
-def memory(params, x, rule="rtrl"):
+def memory(params, x, rule="rtrl", time_scale=1.0):
     """h (T, P) complex for one sequence x (T, n)."""
-    A, Bbar = coefficients(params["log_tau"], params["omega"], params["W"])
+    A, Bbar = coefficients(params["log_tau"], params["omega"], params["W"], time_scale)
     drive = x.astype(Bbar.dtype) @ Bbar.T
     hs = diagonal_scan_drive(A, drive)
     if rule == "rtrl":
@@ -93,6 +111,8 @@ class TSSClassifier(nn.Module):
     training: bool = True
     rule: str = "rtrl"
     readout: str = "per_step"
+    #: ticks per reference (MFCC) frame; 1.0 = every earlier configuration
+    time_scale: float = 1.0
 
     def setup(self):
         if self.rule not in RULES:
@@ -110,7 +130,8 @@ class TSSClassifier(nn.Module):
     def __call__(self, x, integration_timesteps=None, lengths=None):
         if lengths is not None:
             raise ValueError("variable lengths are not used by this study")
-        h = memory({k: v.astype(x.dtype) for k, v in self.tss.items()}, x, self.rule)
+        h = memory({k: v.astype(x.dtype) for k, v in self.tss.items()}, x, self.rule,
+                   self.time_scale)
         z = self.readout_proj(self.readout_norm(features(h).astype(x.dtype)))
         if self.readout == "per_step":
             return self.mlp_out(self.drop(nn.gelu(self.mlp_in(z))))

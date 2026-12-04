@@ -106,7 +106,8 @@ def tss_grads(model, params, x, y, masks, label_smoothing, frontend=None):
         if model.rule not in STREAMING_RULES_POOLED["tss"]:
             raise ValueError("pooled streaming TSS = rule rtrl or spatial")
         one = lambda xs, ys, m: PO.tss_pooled_grad(rec, post, xs, ys, model.rule,
-                                                   label_smoothing, m, frontend)
+                                                   label_smoothing, m, frontend,
+                                                   model.time_scale)
         l, gr, gp, lg = jax.vmap(one)(x, y, masks)
         return l.mean(), SR.tss_join(_mean(gr), _mean(gp)), lg
     if model.rule != "rtrl" or model.readout != "per_step" or frontend is not None:
@@ -114,7 +115,7 @@ def tss_grads(model, params, x, y, masks, label_smoothing, frontend=None):
 
     def one(xs, ys, m):
         prob = SR.tss_problem(mask=m, smoothing=label_smoothing, with_logits=True,
-                              n_classes=model.d_output)
+                              n_classes=model.d_output, time_scale=model.time_scale)
         return SR.stream(prob, post, rec, xs, ys)
     l, gr, gp, lg = jax.vmap(one)(x, y, masks)
     return l.mean(), SR.tss_join(_mean(gr), _mean(gp)), lg / x.shape[1]

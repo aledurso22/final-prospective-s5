@@ -136,7 +136,8 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
                 objective="pooled_features", norm="batch", final_norm="default",
                 lines=None, projection_seed=0, cells=None, input_map="unit_circle",
                 disc_scale=None, batched=True, clock_scale=None, n_in=None, frontend=None,
-                representation="polarized", scan_unroll=1, fused_frontend=False):
+                representation="polarized", scan_unroll=1, fused_frontend=False,
+                tss_time_scale=1.0):
     """batched=False returns the single-sequence module with the SAME parameter
     tree (the streaming gradients differentiate one sequence at a time).
     frontend: the fixed acoustic front end's constants (s5.acoustic_frontend),
@@ -145,6 +146,8 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
     original program): scan_unroll unrolls the front-end and transport scans;
     fused_frontend (transport only) runs the front end inside the line scan
     (s5/transport/fused.py) instead of as a separate scan."""
+    if tss_time_scale != 1.0 and arm not in TSS_ARMS:
+        raise ValueError("tss_time_scale is defined for the tss arm only")
     fused = None
     if fused_frontend:
         if arm not in TRANSPORT_ARMS or frontend is None:
@@ -155,7 +158,7 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
     m = _build_model(arm, d_model, ssm_size, n_layers, training, learning, objective, norm,
                      final_norm, lines, projection_seed, cells, input_map, disc_scale,
                      batched, clock_scale, FE.BANDS if frontend is not None else n_in,
-                     representation, scan_unroll, fused)
+                     representation, scan_unroll, fused, tss_time_scale)
     if frontend is None or fused is not None:
         return m
     return FE.WithFrontend(m, frontend, batched, scan_unroll)
@@ -164,7 +167,7 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
 def _build_model(arm, d_model, ssm_size, n_layers, training, learning, objective, norm,
                  final_norm, lines, projection_seed, cells, input_map, disc_scale,
                  batched, clock_scale, n_in, representation="polarized", scan_unroll=1,
-                 frontend_stats=None):
+                 frontend_stats=None, tss_time_scale=1.0):
     if arm in TSS_ARMS:
         if learning not in TSS_RULES:
             raise ValueError(f"tss learning must be one of {TSS_RULES}")
@@ -173,7 +176,8 @@ def _build_model(arm, d_model, ssm_size, n_layers, training, learning, objective
         readout = "pooled_features" if objective == "pooled_features" else "per_step"
         cls = TSSM.BatchTSSClassifier if batched else TSSM.TSSClassifier
         return cls(cells=cells, rule=learning, readout=readout,
-                   training=training, d_output=D_OUTPUT, n_in=n_in or SC.N_MFCC)
+                   training=training, d_output=D_OUTPUT, n_in=n_in or SC.N_MFCC,
+                   time_scale=float(tss_time_scale))
     if learning == "structured":
         if arm not in STRUCTURED_ARMS or n_layers != 1:
             raise ValueError("structured = native_s5 with n_layers 1 (fixed input projection)")
@@ -539,7 +543,7 @@ def model_options(args):
                     clock_scale=getattr(args, "clock_scale", None),
                     representation=getattr(args, "representation", "polarized"))
     if args.arm in TSS_ARMS:
-        opts.update(cells=args.cells)
+        opts.update(cells=args.cells, tss_time_scale=getattr(args, "tss_time_scale", 1.0))
     if args.arm in TSS_ARMS or args.arm in TRANSPORT_ARMS:
         opts.update(n_in=input_shape(args)[1])        # 20 MFCC; 1 raw sample
     fc = frontend_constants(args)
@@ -862,6 +866,10 @@ def main(argv=None):
     ap.add_argument("--frontend", default="none", choices=["none", FE.NAME],
                     help="fixed causal acoustic front end on the raw waveform "
                          "(s5/acoustic_frontend.py): 20 log band envelopes per sample")
+    ap.add_argument("--tss_time_scale", type=float, default=1.0,
+                    help="tss only: ticks per reference (MFCC) frame; the poles keep their "
+                         "MFCC-frame meaning in physical time (s5/tss/model.py). 1 = every "
+                         "earlier run; raw behind the front end: 100 (16000 / 160)")
     ap.add_argument("--scan_unroll", type=int, default=1,
                     help="EXECUTION option: lax.scan unrolling of the transport and "
                          "front-end scans (same model and gradients; 1 = the original "
@@ -911,6 +919,10 @@ def main(argv=None):
         ap.error("--smoke_batches needs a positive N and --mode train")
     if args.grad_impl == "streaming" and streaming_supported(args):
         ap.error(streaming_supported(args))
+    if args.tss_time_scale != 1.0 and args.arm not in TSS_ARMS:
+        ap.error("--tss_time_scale is defined for the tss arm only")
+    if not args.tss_time_scale > 0:
+        ap.error("--tss_time_scale must be positive")
     if args.scan_unroll < 1:
         ap.error("--scan_unroll must be >= 1")
     if args.fused_frontend and (args.arm not in TRANSPORT_ARMS or args.frontend == "none"

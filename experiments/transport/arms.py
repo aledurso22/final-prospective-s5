@@ -35,7 +35,10 @@ split, causal LayerNorm, per_step objective):
         48,922). Reverse mode (accelerated; rtrl = exact, spatial = the
         one-frame truncation) unless :streaming: the genuinely online engine
         (per_step: rtrl only, s5.structured.rtrl; pooled: rtrl and spatial,
-        s5.pooled_online). Name raw-tss-<rule>-P<cells>-<obj>[-streaming].
+        s5.pooled_online). With :fe the poles keep their MFCC physical time
+        scales (--tss_time_scale 100 = samples per MFCC frame; without fe: 1,
+        the unadapted raw-c1 baseline). Name
+        raw-tss-<rule>-P<cells>-<obj>[-fe-ts100][-streaming].
 
 S5 shapes: width/state 64 (paper Table 2); depth from @L<n>, else --n_layers.
 
@@ -69,6 +72,11 @@ FRONTEND = ["--frontend", "envelope20"]
 #: raw transport clock: the g5-selected beta = 1/2 at 160 MFCC frames/s, in
 #: physical time at 16 kHz (impulse horizons verified: docs/RAW_AUDIO_CAMPAIGN.md)
 RAW_TRANSPORT_BETA = "1/200"
+#: TSS behind the front end ticks once per raw sample: 16000 / 160 = 100 samples
+#: per MFCC frame (the MFCC hop), so the poles keep their MFCC physical time
+#: scales (s5/tss/model.py `time_scale`). TSS on the bare sample (raw-c1, no fe)
+#: is the retained unadapted baseline and keeps 1.
+RAW_TSS_TIME_SCALE = "100"
 
 
 def parse(spec, n_layers=2, width=64):
@@ -118,12 +126,14 @@ def parse(spec, n_layers=2, width=64):
         rule, cells, obj, fe, streaming = m.groups()
         if streaming and obj == "per_step" and (rule != "rtrl" or fe):
             raise ValueError(f"{spec!r}: per_step streaming TSS is rtrl without the front end only")
-        return dict(name=f"raw-tss-{rule}-P{cells}-{obj}" + ("-fe" if fe else "")
+        return dict(name=f"raw-tss-{rule}-P{cells}-{obj}"
+                    + (f"-fe-ts{RAW_TSS_TIME_SCALE}" if fe else "")
                     + ("-streaming" if streaming else ""),
                     input="raw",
                     flags=["--arm", "tss", "--learning", rule, "--cells", cells,
                            "--objective", RAW_OBJECTIVE[obj]] + RAW_COMMON
-                    + (FRONTEND if fe else []) + (STREAMING if streaming else []))
+                    + (FRONTEND + ["--tss_time_scale", RAW_TSS_TIME_SCALE] if fe else [])
+                    + (STREAMING if streaming else []))
     m = re.fullmatch(r"(native_s5|alpha_p_s5):(full|spatial)(?:@L([1-9]\d*))?", spec)
     if m:
         L = int(m.group(3) or n_layers)
