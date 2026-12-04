@@ -230,6 +230,18 @@ Notes:
 - Every accelerated arm fits a 24 GB GPU (largest: transport full BPTT, 10.0 GiB at batch 32).
 - The front end adds 41 MB per batch to the accelerated path. The parameter-free front end is computed on the fly; no precomputed feature cache exists, so the test split stays unopened.
 
+### 5.1 Accelerated execution of the transport arms (branch `transport-speech-accel`)
+
+On the Blackwell node raw-c1's transport arms took 399 s per epoch against 22–24 s for TSS. Online and current took the same time on the GPU although online does 28% more arithmetic on the CPU. The step is therefore latency-bound: the accelerated path runs two sequential scans of 16,000 ticks per step (front end, then lines), each tick a few small kernels (about 13 µs), while TSS uses a parallel scan. The gradient is not the bottleneck: the online/current backward pass is one contraction.
+
+Two EXECUTION options change neither the model, its initialization, the objective, the learning rules, nor the default program:
+- `--scan_unroll k`: `lax.scan` unrolling of the front-end and line scans (`acoustic_frontend.run`, `line.run`, `conventional_run(_tangent)`, `fused.sweep`).
+- `--fused_frontend` (transport with `--frontend`, reverse mode): `s5/transport/fused.py` runs the front end inside the line scan. It reuses the streaming engine's per-tick source (`pooled_online._source`) and frame-by-frame projection, and calls the existing `FE.step`, `TL.project`, `TL.clock`, `TL.step` / `conventional_step` / `conventional_tangent_step` unchanged. The same custom VJPs (online, current, conventional online) and BPTT (full) apply, and no 20 × T front-end buffer is kept.
+
+Parity (`tests/test_transport_accel.py`, float64 and float32): every rule (polarized online/current/full, conventional online/full) has bit-identical initial parameters, and training loss, logits, gradients and evaluation logits within the existing tolerances. On the CPU, fusion without unrolling is bitwise identical to the original. Unrolling lets XLA fuse consecutive front-end samples, which changes the float32 rounding of the IIR filters (about 1e-6 relative).
+
+GPU measurement: `experiments/raw_audio/accel_benchmark.py` (T = 16000, batch 32, the runner's own loss and gradient). It reports compile time, steady-state step and evaluation time, XLA temporary memory, and forward and gradient parity against the original program.
+
 ## 6. Four-GPU groups (`bin/run_experiments/study_common.sh`)
 
 Pooled objective, one seed per group, one arm per GPU, training with the accelerated implementation (§5):

@@ -140,12 +140,13 @@ def step(field, q, ac, as_, px, py, lastx, lasty, registers=3):
     return new, feature, response
 
 
-def run(theta, X, Y, registers=3, frozen=False, beta=None):
+def run(theta, X, Y, registers=3, frozen=False, beta=None, unroll=1):
     """Scan a bank of U lines over one sequence.
 
     theta (U,), X, Y (T, U) fixed sensory coordinates, beta (U,) optional fixed
     clock multipliers. Returns features (T, U, 24) and responses (T, U, 24)
-    (current-write-only when registers=2).
+    (current-write-only when registers=2). unroll: `lax.scan` unrolling, an
+    execution option only (the same tick, the same order; 1 = no unrolling).
     """
     T, U = X.shape
     chi = jnp.arctan2(Y[0], X[0])
@@ -161,7 +162,8 @@ def run(theta, X, Y, registers=3, frozen=False, beta=None):
         field, f, r = step(field, q, ac, as_, px, py, lx, ly, registers)
         return (field, px, py), (f, r)
 
-    _, (feat, resp) = jax.lax.scan(body, (field0, PX[0], PY[0]), (X, Y, PX, PY))
+    _, (feat, resp) = jax.lax.scan(body, (field0, PX[0], PY[0]), (X, Y, PX, PY),
+                                   unroll=unroll)
     return feat, resp
 
 
@@ -188,7 +190,7 @@ def conventional_step(field, q, px, py, lastx, lasty):
     return new, new.reshape(*new.shape[:-2], FEATURES)
 
 
-def conventional_run(theta, X, Y, beta=None):
+def conventional_run(theta, X, Y, beta=None, unroll=1):
     """Scan the conventional comparator: features (T, U, 24). Plain autodiff of
     this function is its (full BPTT) gradient."""
     T, U = X.shape
@@ -200,7 +202,8 @@ def conventional_run(theta, X, Y, beta=None):
         field, f = conventional_step(field, clock(theta, x, y, False, beta), px, py, lx, ly)
         return (field, px, py), f
 
-    _, feat = jax.lax.scan(body, (jnp.zeros((U, NC, 2), X.dtype), PX[0], PY[0]), (X, Y, PX, PY))
+    _, feat = jax.lax.scan(body, (jnp.zeros((U, NC, 2), X.dtype), PX[0], PY[0]), (X, Y, PX, PY),
+                           unroll=unroll)
     return feat
 
 
@@ -241,7 +244,7 @@ def conventional_tangent_step(field, sens, q, px, py, lastx, lasty):
     return new, sens, feature, sens.reshape(*sens.shape[:-2], FEATURES)
 
 
-def conventional_run_tangent(theta, X, Y, beta=None):
+def conventional_run_tangent(theta, X, Y, beta=None, unroll=1):
     """Features (T, U, 24) of `conventional_run` and their exact theta-tangents
     (T, U, 24), in one forward sweep."""
     T, U = X.shape
@@ -255,21 +258,22 @@ def conventional_run_tangent(theta, X, Y, beta=None):
         return (field, sens, px, py), (f, r)
 
     z = jnp.zeros((U, NC, 2), X.dtype)
-    _, (feat, resp) = jax.lax.scan(body, (z, z, PX[0], PY[0]), (X, Y, PX, PY))
+    _, (feat, resp) = jax.lax.scan(body, (z, z, PX[0], PY[0]), (X, Y, PX, PY),
+                                   unroll=unroll)
     return feat, resp
 
 
-@jax.custom_vjp
-def _conventional_online(theta, X, Y, beta):
-    return conventional_run(theta, X, Y, beta)
+@partial(jax.custom_vjp, nondiff_argnums=(4,))
+def _conventional_online(theta, X, Y, beta, unroll=1):
+    return conventional_run(theta, X, Y, beta, unroll)
 
 
-def _conventional_online_fwd(theta, X, Y, beta):
-    feat, resp = conventional_run_tangent(theta, X, Y, beta)
+def _conventional_online_fwd(theta, X, Y, beta, unroll):
+    feat, resp = conventional_run_tangent(theta, X, Y, beta, unroll)
     return feat, (resp, X, Y, beta)
 
 
-def _conventional_online_bwd(res, g):
+def _conventional_online_bwd(unroll, res, g):
     resp, X, Y, beta = res
     # fixed sensory inputs and fixed clock multipliers: no gradient is claimed
     return (jnp.einsum("tuj,tuj->u", g, resp), jnp.zeros_like(X), jnp.zeros_like(Y),
@@ -284,29 +288,30 @@ _conventional_online.defvjp(_conventional_online_fwd, _conventional_online_bwd)
 CONVENTIONAL_RULES = ("full", "online")
 
 
-def conventional_bank(theta, X, Y, rule="full", beta=None):
+def conventional_bank(theta, X, Y, rule="full", beta=None, unroll=1):
     """Conventional features (T, U, 24) whose theta-gradient follows `rule`."""
     if rule == "full":
-        return conventional_run(theta, X, Y, beta)
+        return conventional_run(theta, X, Y, beta, unroll)
     if rule == "online":
-        return _conventional_online(theta, X, Y, beta)
+        return _conventional_online(theta, X, Y, beta, unroll)
     raise ValueError(f"conventional rule must be one of {CONVENTIONAL_RULES}")
 
 
-def _features_full(theta, X, Y, frozen, beta=None):
-    return run(theta, X, Y, registers=2, frozen=frozen, beta=beta)[0]
+def _features_full(theta, X, Y, frozen, beta=None, unroll=1):
+    return run(theta, X, Y, registers=2, frozen=frozen, beta=beta, unroll=unroll)[0]
 
 
 def _make_credit_rule(registers):
-    @partial(jax.custom_vjp, nondiff_argnums=(3,))
-    def bank(theta, X, Y, frozen, beta):
-        return run(theta, X, Y, registers=2, frozen=frozen, beta=beta)[0]
+    @partial(jax.custom_vjp, nondiff_argnums=(3, 5))
+    def bank(theta, X, Y, frozen, beta, unroll=1):
+        return run(theta, X, Y, registers=2, frozen=frozen, beta=beta, unroll=unroll)[0]
 
-    def fwd(theta, X, Y, frozen, beta):
-        feat, resp = run(theta, X, Y, registers=registers, frozen=frozen, beta=beta)
+    def fwd(theta, X, Y, frozen, beta, unroll):
+        feat, resp = run(theta, X, Y, registers=registers, frozen=frozen, beta=beta,
+                         unroll=unroll)
         return feat, (resp, X, Y, beta)
 
-    def bwd(frozen, res, g):
+    def bwd(frozen, unroll, res, g):
         resp, X, Y, beta = res
         theta_bar = jnp.einsum("tuj,tuj->u", g, resp)
         # fixed sensory inputs and fixed clock multipliers: no gradient is claimed
@@ -321,15 +326,16 @@ _ONLINE = _make_credit_rule(3)
 _CURRENT = _make_credit_rule(2)
 
 
-def bank(theta, X, Y, rule="online", frozen=False, beta=None):
+def bank(theta, X, Y, rule="online", frozen=False, beta=None, unroll=1):
     """Public features (T, U, 24) whose theta-gradient follows `rule`.
-    beta (U,): optional fixed clock multipliers (None = the original clock)."""
+    beta (U,): optional fixed clock multipliers (None = the original clock).
+    unroll: scan unrolling (execution only; 1 = the original program)."""
     if rule == "full":
-        return _features_full(theta, X, Y, frozen, beta)
+        return _features_full(theta, X, Y, frozen, beta, unroll)
     if rule == "online":
-        return _ONLINE(theta, X, Y, frozen, beta)
+        return _ONLINE(theta, X, Y, frozen, beta, unroll)
     if rule == "current":
-        return _CURRENT(theta, X, Y, frozen, beta)
+        return _CURRENT(theta, X, Y, frozen, beta, unroll)
     raise ValueError(f"rule must be one of {RULES}")
 
 

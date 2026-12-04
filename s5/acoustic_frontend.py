@@ -94,20 +94,21 @@ def log_envelope(c, x):
     return run(c0, x)
 
 
-def run(c, x):
-    """x (T,) or (T, 1) one sequence -> v (T, 20)."""
+def run(c, x, unroll=1):
+    """x (T,) or (T, 1) one sequence -> v (T, 20). unroll: `lax.scan`
+    unrolling, an execution option only (1 = the original program)."""
     x = x.reshape(x.shape[0])
 
     def body(s, xt):
         return step(c, s, xt)
-    _, v = jax.lax.scan(body, init_state((), x.dtype), x)
+    _, v = jax.lax.scan(body, init_state((), x.dtype), x, unroll=unroll)
     return v
 
 
-def run_batch(c, x):
+def run_batch(c, x, unroll=1):
     """x (B, T, 1) or (B, T) -> (B, T, 20); no gradient flows through."""
     x = jax.lax.stop_gradient(x)
-    return jax.vmap(lambda s: run(c, s))(x.reshape(x.shape[0], x.shape[1]))
+    return jax.vmap(lambda s: run(c, s, unroll))(x.reshape(x.shape[0], x.shape[1]))
 
 
 def fit_stats(X, batch=512):
@@ -155,11 +156,13 @@ class WithFrontend:
     (the raw waveform, (B, T, 1) batched or (T, 1) single) is replaced by the
     front-end output before the module sees it."""
 
-    def __init__(self, inner, consts, batched):
-        self.__dict__.update(inner=inner, frontend=consts, batched=batched)
+    def __init__(self, inner, consts, batched, unroll=1):
+        self.__dict__.update(inner=inner, frontend=consts, batched=batched, unroll=unroll)
 
     def _fe(self, x):
-        return run_batch(self.frontend, x) if self.batched else run(self.frontend, x)
+        if self.batched:
+            return run_batch(self.frontend, x, self.unroll)
+        return run(self.frontend, x, self.unroll)
 
     def init(self, rngs, *args, **kw):
         if args:

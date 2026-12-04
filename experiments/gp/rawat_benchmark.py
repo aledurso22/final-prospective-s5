@@ -136,21 +136,35 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
                 objective="pooled_features", norm="batch", final_norm="default",
                 lines=None, projection_seed=0, cells=None, input_map="unit_circle",
                 disc_scale=None, batched=True, clock_scale=None, n_in=None, frontend=None,
-                representation="polarized"):
+                representation="polarized", scan_unroll=1, fused_frontend=False):
     """batched=False returns the single-sequence module with the SAME parameter
     tree (the streaming gradients differentiate one sequence at a time).
     frontend: the fixed acoustic front end's constants (s5.acoustic_frontend),
-    applied to the raw waveform before the learner (whose n_in is then 20)."""
+    applied to the raw waveform before the learner (whose n_in is then 20).
+    EXECUTION options (same model, parameters and gradients; defaults = the
+    original program): scan_unroll unrolls the front-end and transport scans;
+    fused_frontend (transport only) runs the front end inside the line scan
+    (s5/transport/fused.py) instead of as a separate scan."""
+    fused = None
+    if fused_frontend:
+        if arm not in TRANSPORT_ARMS or frontend is None:
+            raise ValueError("fused_frontend = the transport arm with the acoustic front end")
+        # the same constants, hashable (float32 / float64 values round-trip exactly)
+        fused = (tuple(float(v) for v in frontend["mean"]),
+                 tuple(float(v) for v in frontend["std"]), str(frontend["mean"].dtype))
     m = _build_model(arm, d_model, ssm_size, n_layers, training, learning, objective, norm,
                      final_norm, lines, projection_seed, cells, input_map, disc_scale,
                      batched, clock_scale, FE.BANDS if frontend is not None else n_in,
-                     representation)
-    return m if frontend is None else FE.WithFrontend(m, frontend, batched)
+                     representation, scan_unroll, fused)
+    if frontend is None or fused is not None:
+        return m
+    return FE.WithFrontend(m, frontend, batched, scan_unroll)
 
 
 def _build_model(arm, d_model, ssm_size, n_layers, training, learning, objective, norm,
                  final_norm, lines, projection_seed, cells, input_map, disc_scale,
-                 batched, clock_scale, n_in, representation="polarized"):
+                 batched, clock_scale, n_in, representation="polarized", scan_unroll=1,
+                 frontend_stats=None):
     if arm in TSS_ARMS:
         if learning not in TSS_RULES:
             raise ValueError(f"tss learning must be one of {TSS_RULES}")
@@ -184,7 +198,8 @@ def _build_model(arm, d_model, ssm_size, n_layers, training, learning, objective
                    disc_scale=None if disc_scale is None
                    else tuple(float(v) for v in disc_scale),
                    clock_scale=TL.parse_clock_scale(clock_scale, lines),
-                   representation=representation)
+                   representation=representation, scan_unroll=scan_unroll,
+                   frontend_stats=frontend_stats)
     if learning in ("online", "current"):
         raise ValueError(f"learning {learning!r} is defined for the transport arm only")
     if learning not in LEARNING_RULES:
@@ -530,6 +545,8 @@ def model_options(args):
     fc = frontend_constants(args)
     if fc is not None:
         opts.update(frontend=fc)                      # the learner then sees 20 bands
+    opts.update(scan_unroll=getattr(args, "scan_unroll", 1),
+                fused_frontend=getattr(args, "fused_frontend", False))
     return opts
 
 
@@ -581,6 +598,9 @@ def make_step(args, model):
         single = build_model(args.arm, args.d_model, args.ssm_size, args.n_layers,
                              training=True, batched=False, **model_options(args))
         inner, fc = FE.unwrap(single)
+        if getattr(inner, "frontend_stats", None) is not None:
+            raise ValueError("the streaming engine computes the front end per tick itself; "
+                             "--fused_frontend is a reverse-mode execution option")
         grads_of = ST.grad_fn(args.arm, inner, frontend=fc)
         return jax.jit(partial(streaming_train_step, grads_of=grads_of,
                                hidden=single.mlp_hidden, rate=single.mlp_dropout,
@@ -673,7 +693,9 @@ def streaming_buffers(args):
     streaming = getattr(args, "grad_impl", "reverse") == "streaming"
     out = dict(input_held=T * n_in, input_required_online=n_in,
                frontend_state=FE.BANDS * FE.STATE if (fe and streaming) else 0,
-               frontend_output_buffer=FE.BANDS * T if (fe and not streaming) else 0)
+               frontend_output_buffer=FE.BANDS * T if (fe and not streaming and not
+                                                       getattr(args, "fused_frontend", False))
+               else 0)
     if fe:
         out["frontend"] = FE.NAME
     return out
@@ -840,6 +862,14 @@ def main(argv=None):
     ap.add_argument("--frontend", default="none", choices=["none", FE.NAME],
                     help="fixed causal acoustic front end on the raw waveform "
                          "(s5/acoustic_frontend.py): 20 log band envelopes per sample")
+    ap.add_argument("--scan_unroll", type=int, default=1,
+                    help="EXECUTION option: lax.scan unrolling of the transport and "
+                         "front-end scans (same model and gradients; 1 = the original "
+                         "program)")
+    ap.add_argument("--fused_frontend", action="store_true",
+                    help="EXECUTION option, transport with --frontend, reverse mode: run "
+                         "the front end inside the line scan (s5/transport/fused.py), one "
+                         "scan instead of two (same model and gradients)")
     ap.add_argument("--expect_input", default=None, choices=["mfcc", "raw"],
                     help="refuse a cache whose manifest records another input "
                          "(mfcc: 161 x 20 MFCC frames; raw: 16000 x 1 waveform samples)")
@@ -881,6 +911,11 @@ def main(argv=None):
         ap.error("--smoke_batches needs a positive N and --mode train")
     if args.grad_impl == "streaming" and streaming_supported(args):
         ap.error(streaming_supported(args))
+    if args.scan_unroll < 1:
+        ap.error("--scan_unroll must be >= 1")
+    if args.fused_frontend and (args.arm not in TRANSPORT_ARMS or args.frontend == "none"
+                                or args.grad_impl != "reverse"):
+        ap.error("--fused_frontend = transport arm, --frontend, --grad_impl reverse")
     process_start = time.time()
 
     backend = require_gpu(args.allow_cpu)

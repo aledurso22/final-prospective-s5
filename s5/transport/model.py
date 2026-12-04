@@ -43,6 +43,14 @@ class TransportClassifier(nn.Module):
     #: "polarized" (the learner) or "conventional" (the two-payload comparator,
     #: s5.transport.line.conventional_run; rules full and online)
     representation: str = "polarized"
+    #: EXECUTION options (the model, its parameters and its gradients are the
+    #: same; see s5/transport/fused.py). scan_unroll: lax.scan unrolling of the
+    #: line scan (and the fused front end). frontend_stats: None, or the fixed
+    #: front end's constants ((mean...), (std...), dtype name): the input x is
+    #: then the RAW waveform (T, 1) and the front end runs inside the line scan
+    #: (one scan instead of acoustic_frontend.WithFrontend + the line scan).
+    scan_unroll: int = 1
+    frontend_stats: tuple = None
 
     def setup(self):
         if self.rule not in TL.RULES:
@@ -70,13 +78,34 @@ class TransportClassifier(nn.Module):
                                self.n_in, dtype)
 
     def encode(self, x):
+        if self.frontend_stats is not None:
+            return self.encode_fused(x)
         X, Y = TL.project(x, self.projection(x.dtype), self.input_map, self.disc_scale)
         theta = self.steering.astype(x.dtype)
         beta = None if self.clock_scale is None else jnp.asarray(self.clock_scale, x.dtype)
         if self.representation == "conventional":
-            feat = TL.conventional_bank(theta, X, Y, self.rule, beta)   # (T, U, 24)
+            feat = TL.conventional_bank(theta, X, Y, self.rule, beta,
+                                        self.scan_unroll)            # (T, U, 24)
         else:
-            feat = TL.bank(theta, X, Y, rule=self.rule, beta=beta)   # (T, U, 24)
+            feat = TL.bank(theta, X, Y, rule=self.rule, beta=beta,
+                           unroll=self.scan_unroll)                  # (T, U, 24)
+        return feat.reshape(x.shape[0], self.lines * TL.FEATURES)
+
+    def encode_fused(self, x):
+        """encode(front_end(x)) with the front end inside the line scan; x is the
+        raw waveform (T, 1). The front-end constants are those WithFrontend
+        would hold (acoustic_frontend.constants of the same statistics and dtype)."""
+        from s5 import acoustic_frontend as FE
+        from s5.transport import fused as TF
+        mean, std, fe_dtype = self.frontend_stats
+        aux = dict(P=self.projection(x.dtype), fe=FE.constants(mean, std, jnp.dtype(fe_dtype)),
+                   scale=None if self.disc_scale is None
+                   else jnp.asarray(self.disc_scale, x.dtype),
+                   beta=None if self.clock_scale is None
+                   else jnp.asarray(self.clock_scale, x.dtype))
+        theta = self.steering.astype(x.dtype)
+        feat = TF.bank(theta, x, aux, self.input_map, self.rule, self.representation,
+                       self.scan_unroll)                             # (T, U, 24)
         return feat.reshape(x.shape[0], self.lines * TL.FEATURES)
 
     def __call__(self, x, integration_timesteps=None, lengths=None):
