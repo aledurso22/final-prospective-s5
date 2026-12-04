@@ -60,6 +60,11 @@ group_arms() {   # group_arms NAME -> its arms (empty for an unknown name)
     # raw-c3: alpha-P S5 64/64/2 behind the identical front end (preprocessing vs
     #   learning-rule benefit; compare with raw-pilot's pooled arms)
     raw-c3)               echo "raw:alpha_p_s5:full:pooled:fe raw:alpha_p_s5:spatial:pooled:fe";;
+    # raw-lcg: ONE arm, the exact online rule with the log-clock-gain formation
+    #   (s5/transport/line.py; delta init 0 on the frozen initial angle), scan
+    #   unroll 8. Baselines reused: raw-c1 transport online/current, raw-c2.
+    #   Not in the default rawcampaign list (gate it with RAW_CAMPAIGN_ARMS).
+    raw-lcg)              echo "raw:transport:online:20:pooled:fe:unroll=8:lcg";;
   esac
 }
 group_profile_extra() {   # arms PROFILED (not trained) with a group: costs of other implementations

@@ -76,6 +76,8 @@ def transport_grads(model, params, x, y, masks, label_smoothing, frontend=None):
                            model.n_in, x.dtype)
     if frontend is not None and model.readout != "pooled_features":
         raise ValueError("the streaming front end is implemented for the pooled objective")
+    if getattr(model, "formation", "steering") != "steering":
+        raise ValueError("the transport streams implement the steering formation only")
     cfg = dict(input_map=model.input_map, disc_scale=model.disc_scale,
                clock_scale=model.clock_scale, representation=model.representation)
     if model.representation == "conventional" and (model.readout != "pooled_features"

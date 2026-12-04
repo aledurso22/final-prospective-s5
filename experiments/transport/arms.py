@@ -18,7 +18,7 @@ split, causal LayerNorm, per_step objective):
         for BOTH rules. Gradient implementation: reverse mode (parallel scan;
         accelerated) unless :streaming (spatial per_step only: the genuinely
         streaming engine, profiled for its costs). Name raw-<family>-<rule>-L<n>-<obj>[-streaming].
-    raw:transport:<full|online|current|conventional|conventional_online>:<lines>:<per_step|pooled>:fe[:beta=<b>][:unroll=<k>][:streaming]
+    raw:transport:<full|online|current|conventional|conventional_online>:<lines>:<per_step|pooled>:fe[:beta=<b>][:unroll=<k>][:lcg][:streaming]
         conventional = the matched two-payload comparator (no polarisation;
         theta steers the clock only), trained with full BPTT;
         conventional_online = the same comparator trained with its exact
@@ -30,7 +30,10 @@ split, causal LayerNorm, per_step objective):
         unroll=k: EXECUTION option of the reverse-mode path (--scan_unroll k:
         lax.scan unrolling; same model and gradients, float32 rounding of the
         front end differs ~1e-6); not with :streaming.
-        Name raw-transport-<rule>-U<lines>-<obj>-fe-b<beta>[-u<k>][-streaming].
+        lcg: formation log_clock_gain (--formation log_clock_gain; polarized
+        lines, reverse mode): the per-line parameter is a log clock gain delta on
+        the frozen initial angle (s5/transport/line.py). Name suffix -lcg.
+        Name raw-transport-<rule>-U<lines>-<obj>-fe-b<beta>[-u<k>][-lcg][-streaming].
     :fe on raw:tss / raw:<s5> arms: the same fixed front end before the learner
         (--frontend envelope20; name suffix -fe). Streaming with fe: pooled only.
     raw:tss:<rtrl|spatial>:<cells>:<per_step|pooled>[:fe][:streaming]
@@ -100,10 +103,13 @@ def parse(spec, n_layers=2, width=64):
                     + (FRONTEND if fe else []) + (STREAMING if streaming else []))
     m = re.fullmatch(r"raw:transport:(full|online|current|conventional|conventional_online)"
                      r":([1-9]\d*):(per_step|pooled):fe"
-                     r"(?::beta=([0-9/.]+(?:,[0-9/.]+)*))?(?::unroll=([1-9]\d*))?(:streaming)?",
+                     r"(?::beta=([0-9/.]+(?:,[0-9/.]+)*))?(?::unroll=([1-9]\d*))?(:lcg)?(:streaming)?",
                      spec)
     if m:
-        rule, lines, obj, beta, unroll, streaming = m.groups()
+        rule, lines, obj, beta, unroll, lcg, streaming = m.groups()
+        if lcg and (streaming or rule.startswith("conventional")):
+            raise ValueError(f"{spec!r}: the log-clock-gain formation is prepared for the "
+                             "polarized lines in reverse mode (no stream)")
         if unroll and streaming:
             raise ValueError(f"{spec!r}: unroll is an execution option of the reverse-mode "
                              "(accelerated) path; the stream has its own sweep")
@@ -119,7 +125,7 @@ def parse(spec, n_layers=2, width=64):
         conv = rule.startswith("conventional")
         return dict(name=f"raw-transport-{rule}-U{lines}-{obj}-fe-b"
                     + "-".join(v.replace("/", "_") for v in beta.split(","))
-                    + (f"-u{unroll}" if unroll else "")
+                    + (f"-u{unroll}" if unroll else "") + ("-lcg" if lcg else "")
                     + ("-streaming" if streaming else ""),
                     input="raw",
                     flags=["--arm", "transport",
@@ -129,6 +135,7 @@ def parse(spec, n_layers=2, width=64):
                     + (["--representation", "conventional"] if conv else [])
                     + ["--objective", RAW_OBJECTIVE[obj]] + RAW_COMMON + FRONTEND
                     + (["--scan_unroll", unroll] if unroll else [])
+                    + (["--formation", "log_clock_gain"] if lcg else [])
                     + (STREAMING if streaming else []))
     m = re.fullmatch(r"raw:tss:(rtrl|spatial):([1-9]\d*):(per_step|pooled)(:fe)?(:streaming)?", spec)
     if m:

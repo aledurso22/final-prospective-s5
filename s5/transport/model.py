@@ -51,6 +51,14 @@ class TransportClassifier(nn.Module):
     #: (one scan instead of acoustic_frontend.WithFrontend + the line scan).
     scan_unroll: int = 1
     frontend_stats: tuple = None
+    #: FORMATION of the 1-per-line trainable parameter (s5/transport/line.py):
+    #: "steering" (the original angle theta) or "log_clock_gain" (delta, init 0;
+    #: the clock reads along the frozen angle `formation_alpha`, a tuple of U
+    #: floats = the original learner's initial theta; delta is kept inside
+    #: `formation_bounds`, U (lo, hi) pairs, by `project_formation`)
+    formation: str = "steering"
+    formation_alpha: tuple = None
+    formation_bounds: tuple = None
 
     def setup(self):
         if self.rule not in TL.RULES:
@@ -64,8 +72,23 @@ class TransportClassifier(nn.Module):
                              "online (its exact forward tangent)")
         if self.clock_scale is not None and len(self.clock_scale) != self.lines:
             raise ValueError("clock_scale needs one beta per line")
-        self.steering = self.param(
-            "steering", lambda k, s: TL.init_theta(k, s[0]), (self.lines,))
+        if self.formation not in TL.FORMATIONS:
+            raise ValueError(f"formation must be one of {TL.FORMATIONS}")
+        if self.formation == "log_clock_gain":
+            if self.representation != "polarized" or self.frontend_stats is not None:
+                raise ValueError("log_clock_gain: polarized lines, unfused front end")
+            if (self.formation_alpha is None or len(self.formation_alpha) != self.lines
+                    or self.formation_bounds is None
+                    or len(self.formation_bounds) != self.lines):
+                raise ValueError("log_clock_gain needs formation_alpha and formation_bounds "
+                                 "(one per line)")
+            # the same parameter name, shape and optimizer group: delta, initialised 0
+            self.steering = self.param("steering", lambda k, s: jnp.zeros(s), (self.lines,))
+        else:
+            if self.formation_alpha is not None or self.formation_bounds is not None:
+                raise ValueError("formation_alpha / formation_bounds: log_clock_gain only")
+            self.steering = self.param(
+                "steering", lambda k, s: TL.init_theta(k, s[0]), (self.lines,))
         self.readout_norm = layer_norm()
         self.readout_proj = nn.Dense(self.readout_width)
         self.mlp_in = nn.Dense(self.mlp_hidden)
@@ -86,6 +109,9 @@ class TransportClassifier(nn.Module):
         if self.representation == "conventional":
             feat = TL.conventional_bank(theta, X, Y, self.rule, beta,
                                         self.scan_unroll)            # (T, U, 24)
+        elif self.formation == "log_clock_gain":
+            feat = TL.bank(theta, X, Y, rule=self.rule, beta=beta, unroll=self.scan_unroll,
+                           alpha=jnp.asarray(self.formation_alpha, x.dtype))
         else:
             feat = TL.bank(theta, X, Y, rule=self.rule, beta=beta,
                            unroll=self.scan_unroll)                  # (T, U, 24)
@@ -116,6 +142,37 @@ class TransportClassifier(nn.Module):
             return self.mlp_out(self.drop(nn.gelu(self.mlp_in(z))))   # (T, C)
         z = jnp.mean(z, axis=0)
         return self.mlp_out(self.drop(nn.gelu(self.mlp_in(z))))       # (C,)
+
+
+def project_formation(params, model):
+    """Post-update projection of the log clock gain onto its stable bounds
+    (TSS's log-tau clip analogue). The identity, returning `params` itself, for
+    every other model (steering formation, TSS, S5)."""
+    bounds = getattr(model, "formation_bounds", None)
+    if bounds is None:
+        return params
+    lo, hi = (jnp.asarray([b[i] for b in bounds], params["steering"].dtype) for i in (0, 1))
+    return {**params, "steering": jnp.clip(params["steering"], lo, hi)}
+
+
+def formation_record(params, model, tick_hz):
+    """Learned per-line formation, for the epoch record: delta, the gain beta e^delta
+    and the memory duration (nominal NC / c at X = Y = 0, and its range over the
+    disc), in ms at `tick_hz` ticks per second. None for the steering formation."""
+    if getattr(model, "formation", "steering") != "log_clock_gain":
+        return None
+    import numpy as onp
+    delta = onp.asarray(params["steering"], onp.float64)
+    beta = model.clock_scale
+    beta = onp.ones_like(delta) if beta is None else onp.asarray(beta, onp.float64)
+    nominal, short, long_ = (onp.asarray(v) * 1e3 / tick_hz
+                             for v in TL.memory_ticks(delta, beta))
+    lo, hi = (onp.asarray([b[i] for b in model.formation_bounds]) for i in (0, 1))
+    return dict(delta=delta.tolist(), gain=(beta * onp.exp(delta)).tolist(),
+                memory_ms=nominal.tolist(), memory_ms_range=[short.tolist(), long_.tolist()],
+                memory_ms_median=float(onp.median(nominal)),
+                memory_ms_min=float(nominal.min()), memory_ms_max=float(nominal.max()),
+                at_lower_bound=int((delta <= lo).sum()), at_upper_bound=int((delta >= hi).sum()))
 
 
 def make_projection(input_map, seed, lines, n_in, dtype=jnp.float32):

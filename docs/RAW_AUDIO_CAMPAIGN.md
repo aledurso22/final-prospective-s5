@@ -261,6 +261,35 @@ Parity (`tests/test_transport_accel.py`, float64 and float32): every rule (polar
 
 GPU measurement: `experiments/raw_audio/accel_benchmark.py` (T = 16000, batch 32, the runner's own loss and gradient). It reports compile time, steady-state step and evaluation time, XLA temporary memory, and forward and gradient parity against the original program.
 
+### 5.2 Formation mode `log_clock_gain` (one arm, `raw-lcg`)
+
+An optional formation of the polarized lines (`--formation log_clock_gain`, spec suffix `:lcg`, name suffix `-lcg`; `s5/transport/line.py`). The default, `steering`, is unchanged. The per-line trainable parameter becomes a log clock gain δ_j, initialized to 0, on the frozen initial angle α_j:
+
+c_j = β_j e^{δ_j} [1 + 0.52 (X_j cos α_j + Y_j sin α_j)] / 1.52,  c′_j = c″_j = c_j,  φ_j = K(α_j + δ_j) + χ_j.
+
+- α_j is the steering formation's initial θ_j for the same flags and seed (`rawat_benchmark.original_steering`). It is recorded in the run's arm definition.
+- **Exactness.** φ depends on δ with the same slope K that θ had, and every clock coefficient is the same function of (c, d, dd), now with d = dd = c. The three registers are therefore exactly h, l = h_δ/K and w = K h + h_δδ/K, and dR/dδ = b w. The online (exact), current and full rules are reused unchanged.
+- **Budget.** The parameter is still named `steering`, in the same optimizer group (AdamW, weight decay 0). There are 20 formation parameters, so the parameter count, sensory front end, projection and pooled objective are those of the steering arm.
+- **Stable gain bounds** (`line.log_gain_bounds`): β e^δ ∈ [12 × 1.52 / T, 1].
+  - Upper bound: c ≤ 1 for every |(X, Y)| ≤ 1, which is the validated Courant domain.
+  - Lower bound: the nominal memory 12 × 1.52 / (β e^δ) stays within T ticks.
+  - At β = 1/200 and T = 16000 this gives δ ∈ [−1.478, 5.298], i.e. nominal memory between 1.14 ms and 1 s; the initial value is 228 ms.
+  - δ is projected onto the bounds after every update, like TSS's log-τ clip, so the forward pass never clips.
+- **Recorded every epoch** (`metrics.jsonl`, key `formation`): δ, gain, the nominal memory duration per line in ms (12/c at X = Y = 0), its range over the disc, the median, minimum and maximum, and the number of lines at each bound. `best` additionally stores the memory durations of the best epoch.
+- **Not forward-equivalent.** At δ = 0 the clock and the payload register h equal the original learner's, but l (hence the public features R = a h + b l) does not, because the parameter differs. A run therefore starts fresh: `--init_from` is refused, and its new name gives a new run directory.
+- **Refused:** streaming, the fused front end, the conventional representation, and hybrid learning.
+
+Targeted validation (`tests/test_log_clock_gain.py`, float64 and float32, CPU): 12 tests.
+- c′ and c″ match forward-mode derivatives of c, as do the derived coefficients.
+- Over the whole sequence, l and w equal h_δ/K and K h + h_δδ/K computed by forward-mode differentiation.
+- The online gradient equals the full BPTT gradient at unroll 1 and 8, while current differs.
+- h at initialization equals the original learner's, and R does not.
+- The bounds and the projection behave as specified.
+- Grammar and refusals.
+- Runner integration: memory recorded, α equal to the steering initialization, parameter count equal.
+
+Every existing configuration is unchanged: the compiled training steps (StableHLO, locations stripped) and initial parameters are identical to c0b84fc for raw-c1 transport online/current, raw-c2 full and conventional_online (unroll 8), and MFCC transport online (β = 1 and 1/2). `tests/test_transport_accel.py`, `test_raw_campaign.py` and `test_tss_time_scale.py` pass in both precisions (73 tests with the new file).
+
 ## 6. Four-GPU groups (`bin/run_experiments/study_common.sh`)
 
 Pooled objective, one seed per group, one arm per GPU, training with the accelerated implementation (§5):
@@ -268,6 +297,7 @@ Pooled objective, one seed per group, one arm per GPU, training with the acceler
 - **`raw-c2`**: transport full BPTT (fe, polarized exactness control), conventional two-payload transport U20 trained with `conventional_online` (fe; equal-parameter comparison; its gradient equals conventional BPTT, so it replaces the BPTT arm), TSS-170 rtrl (fe), TSS-170 spatial (fe). Profiled: the two TSS-170 streams, and the conventional exact stream at U20, U16 and U18 (§3.5).
 - **Later, storage-matched:** conventional_online U16 (equal recurrent storage) and U18 (equal total storage).
 - **`raw-c3`**: αP-S5 64/64/2 full and spatial behind the front end. Compare with the raw-pilot pooled arms to separate the front-end benefit from the learning-rule benefit.
+- **`raw-lcg`** (one arm, §5.2): transport exact online U20 (fe, β = 1/200, unroll 8) with the log-clock-gain formation. Its baselines are reused: raw-c1 transport online/current and raw-c2. It is not in the default `RAW_CAMPAIGN_ARMS`; gate it with `RAW_CAMPAIGN_ARMS="$(group_arms raw-lcg)"`.
 
 Seeds 0, then 1 and 2.
 

@@ -43,6 +43,27 @@ of the scaled (c, d, dd) as before, so the three registers remain the exact
 theta-derivatives and dR/dtheta = b w holds unchanged. Equivalently the clock
 normaliser becomes WIDTH / beta. beta = None is the original learner, bit for bit
 (the multiplication is skipped, not applied with 1).
+
+Formation mode "log_clock_gain" (optional, `alpha` given): the trainable
+per-line parameter is a log clock gain delta (initialised 0) instead of the
+steering angle. The clock reads the input along the FROZEN initial angle alpha
+(the original learner's initial theta) and the gain scales it,
+
+    c = beta e^delta (1 + .52 (X cos alpha + Y sin alpha)) / 1.52,
+    dc/ddelta = d^2c/ddelta^2 = c,
+
+and the public orientation keeps phi = K (alpha + delta) + chi. The three
+registers are then the exact delta-derivatives (l = h_delta / K,
+w = K h + h_deltadelta / K: phi depends on delta with the same slope K, and
+every clock coefficient is the same function of (c, d, dd) with d = dd = c), so
+dR/ddelta = b w and the online / current / full rules carry over unchanged.
+Stable bounds (`log_gain_bounds`): beta e^delta <= 1 keeps c <= 1, the
+validated Courant domain, for every |(X, Y)| <= 1; the lower bound keeps the
+nominal memory 12 x 1.52 / (beta e^delta) ticks within the sequence. delta is
+projected onto them after every update (as TSS's log-tau clip), so the forward
+pass never clips. At delta = 0 the clock and the payload register h equal the
+original learner's; l and w differ (the parameter differs), so the initial
+public representation is NOT the original's.
 """
 from __future__ import annotations
 
@@ -87,6 +108,49 @@ def clock(theta, X, Y, frozen=False, beta=None):
         C0 = (FROZEN_C * FROZEN_C - 1) / 6
         wa, wc, dwa, dwc, ddwa, ddwc = c * A0, c * C0, d * A0, d * C0, dd * A0, dd * C0
     return c, wa, wc, d, dwa, dwc, dd, ddwa, ddwc
+
+
+FORMATIONS = ("steering", "log_clock_gain")
+
+
+def gain_clock(delta, alpha, X, Y, beta=None):
+    """The clock of formation mode log_clock_gain (module docstring): `clock`'s
+    9 coefficients with c = beta e^delta (1 + s (X cos alpha + Y sin alpha)) / WIDTH
+    and its delta-derivatives d = dd = c. alpha: the frozen angle."""
+    s = STRENGTH
+    ax = jnp.cos(alpha) * X + jnp.sin(alpha) * Y
+    g = jnp.exp(delta)
+    if beta is not None:
+        g = beta * g
+    c = g * ((1. + s * ax) / WIDTH)
+    d = dd = c
+    A = (c - 1) * (c - 2) / 6
+    C = (c * c - 1) / 6
+    sa = (3 * c * c - 6 * c + 2) / 6
+    sc = (3 * c * c - 1) / 6
+    wa, wc = c * A, c * C
+    dwa, dwc = d * sa, d * sc
+    ddwa, ddwc = (c - 1) * d * d + sa * dd, c * d * d + sc * dd
+    return c, wa, wc, d, dwa, dwc, dd, ddwa, ddwc
+
+
+def log_gain_bounds(beta, T):
+    """Per-line (lo, hi) bounds of delta: beta e^delta in [NC WIDTH / T, 1]
+    (upper: c <= 1 for |(X, Y)| <= 1; lower: nominal memory NC WIDTH / (beta e^delta)
+    <= T ticks). beta: tuple of U floats (None entries = 1); T: ticks per sequence."""
+    import math
+    lo_gain = NC * WIDTH / T
+    if lo_gain >= 1:
+        raise ValueError(f"T = {T} ticks is shorter than the line's minimum memory")
+    return tuple((math.log(lo_gain / b), -math.log(b)) for b in beta)
+
+
+def memory_ticks(delta, beta=None):
+    """Nominal memory of each line, NC / c at X = Y = 0 (ticks for the payload to
+    cross the 12 cells), and its range over |(X, Y)| <= 1 along alpha."""
+    g = jnp.exp(delta) if beta is None else jnp.asarray(beta) * jnp.exp(delta)
+    nominal = NC * WIDTH / g
+    return nominal, nominal / (1. + STRENGTH), nominal / (1. - STRENGTH)
 
 
 def payload(X):
@@ -140,17 +204,24 @@ def step(field, q, ac, as_, px, py, lastx, lasty, registers=3):
     return new, feature, response
 
 
-def run(theta, X, Y, registers=3, frozen=False, beta=None, unroll=1):
+def run(theta, X, Y, registers=3, frozen=False, beta=None, unroll=1, alpha=None):
     """Scan a bank of U lines over one sequence.
 
     theta (U,), X, Y (T, U) fixed sensory coordinates, beta (U,) optional fixed
     clock multipliers. Returns features (T, U, 24) and responses (T, U, 24)
     (current-write-only when registers=2). unroll: `lax.scan` unrolling, an
     execution option only (the same tick, the same order; 1 = no unrolling).
+    alpha (U,): formation mode log_clock_gain (theta is then delta, the log
+    clock gain; alpha the frozen angle); None = the original learner.
     """
     T, U = X.shape
     chi = jnp.arctan2(Y[0], X[0])
-    phi = WIND * theta + chi
+    if alpha is not None:
+        if frozen:
+            raise ValueError("the frozen-profile control is defined for the steering formation")
+        phi = WIND * (alpha + theta) + chi
+    else:
+        phi = WIND * theta + chi
     ac, as_ = jnp.cos(phi), jnp.sin(phi)
     PX, PY = payload(X), payload(Y)
     field0 = jnp.zeros((U, NC, registers), X.dtype)
@@ -158,7 +229,8 @@ def run(theta, X, Y, registers=3, frozen=False, beta=None, unroll=1):
     def body(carry, inp):
         field, lx, ly = carry
         x, y, px, py = inp
-        q = clock(theta, x, y, frozen, beta)
+        q = (clock(theta, x, y, frozen, beta) if alpha is None
+             else gain_clock(theta, alpha, x, y, beta))
         field, f, r = step(field, q, ac, as_, px, py, lx, ly, registers)
         return (field, px, py), (f, r)
 
@@ -297,26 +369,29 @@ def conventional_bank(theta, X, Y, rule="full", beta=None, unroll=1):
     raise ValueError(f"conventional rule must be one of {CONVENTIONAL_RULES}")
 
 
-def _features_full(theta, X, Y, frozen, beta=None, unroll=1):
-    return run(theta, X, Y, registers=2, frozen=frozen, beta=beta, unroll=unroll)[0]
+def _features_full(theta, X, Y, frozen, beta=None, unroll=1, alpha=None):
+    return run(theta, X, Y, registers=2, frozen=frozen, beta=beta, unroll=unroll,
+               alpha=alpha)[0]
 
 
 def _make_credit_rule(registers):
     @partial(jax.custom_vjp, nondiff_argnums=(3, 5))
-    def bank(theta, X, Y, frozen, beta, unroll=1):
-        return run(theta, X, Y, registers=2, frozen=frozen, beta=beta, unroll=unroll)[0]
+    def bank(theta, X, Y, frozen, beta, unroll=1, alpha=None):
+        return run(theta, X, Y, registers=2, frozen=frozen, beta=beta, unroll=unroll,
+                   alpha=alpha)[0]
 
-    def fwd(theta, X, Y, frozen, beta, unroll):
+    def fwd(theta, X, Y, frozen, beta, unroll, alpha):
         feat, resp = run(theta, X, Y, registers=registers, frozen=frozen, beta=beta,
-                         unroll=unroll)
-        return feat, (resp, X, Y, beta)
+                         unroll=unroll, alpha=alpha)
+        return feat, (resp, X, Y, beta, alpha)
 
     def bwd(frozen, unroll, res, g):
-        resp, X, Y, beta = res
+        resp, X, Y, beta, alpha = res
         theta_bar = jnp.einsum("tuj,tuj->u", g, resp)
-        # fixed sensory inputs and fixed clock multipliers: no gradient is claimed
+        # fixed sensory inputs, clock multipliers and frozen angles: no gradient
         return (theta_bar, jnp.zeros_like(X), jnp.zeros_like(Y),
-                None if beta is None else jnp.zeros_like(beta))
+                None if beta is None else jnp.zeros_like(beta),
+                None if alpha is None else jnp.zeros_like(alpha))
 
     bank.defvjp(fwd, bwd)
     return bank
@@ -326,10 +401,19 @@ _ONLINE = _make_credit_rule(3)
 _CURRENT = _make_credit_rule(2)
 
 
-def bank(theta, X, Y, rule="online", frozen=False, beta=None, unroll=1):
+def bank(theta, X, Y, rule="online", frozen=False, beta=None, unroll=1, alpha=None):
     """Public features (T, U, 24) whose theta-gradient follows `rule`.
     beta (U,): optional fixed clock multipliers (None = the original clock).
-    unroll: scan unrolling (execution only; 1 = the original program)."""
+    unroll: scan unrolling (execution only; 1 = the original program).
+    alpha (U,): formation mode log_clock_gain (theta = delta); None = original."""
+    if alpha is not None:
+        if rule == "full":
+            return _features_full(theta, X, Y, frozen, beta, unroll, alpha)
+        if rule == "online":
+            return _ONLINE(theta, X, Y, frozen, beta, unroll, alpha)
+        if rule == "current":
+            return _CURRENT(theta, X, Y, frozen, beta, unroll, alpha)
+        raise ValueError(f"rule must be one of {RULES}")
     if rule == "full":
         return _features_full(theta, X, Y, frozen, beta, unroll)
     if rule == "online":

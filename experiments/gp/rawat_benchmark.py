@@ -137,7 +137,7 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
                 lines=None, projection_seed=0, cells=None, input_map="unit_circle",
                 disc_scale=None, batched=True, clock_scale=None, n_in=None, frontend=None,
                 representation="polarized", scan_unroll=1, fused_frontend=False,
-                tss_time_scale=1.0):
+                tss_time_scale=1.0, formation="steering", formation_alpha=None, seq_len=None):
     """batched=False returns the single-sequence module with the SAME parameter
     tree (the streaming gradients differentiate one sequence at a time).
     frontend: the fixed acoustic front end's constants (s5.acoustic_frontend),
@@ -145,7 +145,12 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
     EXECUTION options (same model, parameters and gradients; defaults = the
     original program): scan_unroll unrolls the front-end and transport scans;
     fused_frontend (transport only) runs the front end inside the line scan
-    (s5/transport/fused.py) instead of as a separate scan."""
+    (s5/transport/fused.py) instead of as a separate scan.
+    formation (transport): "steering" (original) or "log_clock_gain" with
+    formation_alpha the frozen angles (`original_steering`) and seq_len the
+    ticks per sequence (sets the stable delta bounds, line.log_gain_bounds)."""
+    if formation != "steering" and arm not in TRANSPORT_ARMS:
+        raise ValueError("formation is defined for the transport arm only")
     if tss_time_scale != 1.0 and arm not in TSS_ARMS:
         raise ValueError("tss_time_scale is defined for the tss arm only")
     fused = None
@@ -158,16 +163,31 @@ def build_model(arm, d_model, ssm_size, n_layers, training, learning="full",
     m = _build_model(arm, d_model, ssm_size, n_layers, training, learning, objective, norm,
                      final_norm, lines, projection_seed, cells, input_map, disc_scale,
                      batched, clock_scale, FE.BANDS if frontend is not None else n_in,
-                     representation, scan_unroll, fused, tss_time_scale)
+                     representation, scan_unroll, fused, tss_time_scale,
+                     _formation_fields(formation, formation_alpha, seq_len, lines, clock_scale))
     if frontend is None or fused is not None:
         return m
     return FE.WithFrontend(m, frontend, batched, scan_unroll)
 
 
+def _formation_fields(formation, alpha, seq_len, lines, clock_scale):
+    if formation == "steering":
+        if alpha is not None:
+            raise ValueError("formation_alpha belongs to formation log_clock_gain")
+        return {}
+    if formation not in TL.FORMATIONS:
+        raise ValueError(f"formation must be one of {TL.FORMATIONS}")
+    if alpha is None or not seq_len:
+        raise ValueError("log_clock_gain needs formation_alpha and seq_len")
+    beta = TL.parse_clock_scale(clock_scale, lines) or (1.0,) * lines
+    return dict(formation=formation, formation_alpha=tuple(float(a) for a in alpha),
+                formation_bounds=TL.log_gain_bounds(beta, int(seq_len)))
+
+
 def _build_model(arm, d_model, ssm_size, n_layers, training, learning, objective, norm,
                  final_norm, lines, projection_seed, cells, input_map, disc_scale,
                  batched, clock_scale, n_in, representation="polarized", scan_unroll=1,
-                 frontend_stats=None, tss_time_scale=1.0):
+                 frontend_stats=None, tss_time_scale=1.0, formation_fields=None):
     if arm in TSS_ARMS:
         if learning not in TSS_RULES:
             raise ValueError(f"tss learning must be one of {TSS_RULES}")
@@ -203,7 +223,7 @@ def _build_model(arm, d_model, ssm_size, n_layers, training, learning, objective
                    else tuple(float(v) for v in disc_scale),
                    clock_scale=TL.parse_clock_scale(clock_scale, lines),
                    representation=representation, scan_unroll=scan_unroll,
-                   frontend_stats=frontend_stats)
+                   frontend_stats=frontend_stats, **(formation_fields or {}))
     if learning in ("online", "current"):
         raise ValueError(f"learning {learning!r} is defined for the transport arm only")
     if learning not in LEARNING_RULES:
@@ -410,6 +430,8 @@ def train_step(state, x, y, rng, model, label_smoothing,
     state = state.apply_gradients(grads=grads)
     # declared projection policy; a no-op for every arm without response leaves
     state = state.replace(params=TSSM.clip_log_tau(project_response_leaves(state.params)))
+    # the log clock gain's stable bounds; the identity for every other model
+    state = state.replace(params=TM.project_formation(state.params, model))
     if new_bs is not None:
         state = state.replace(batch_stats=new_bs)
     acc = jnp.mean(jnp.argmax(logits, -1) == y)
@@ -542,6 +564,9 @@ def model_options(args):
                     disc_scale=getattr(args, "disc_scale", None),
                     clock_scale=getattr(args, "clock_scale", None),
                     representation=getattr(args, "representation", "polarized"))
+        if getattr(args, "formation", "steering") != "steering":
+            opts.update(formation=args.formation, formation_alpha=original_steering(args),
+                        seq_len=input_shape(args)[0])
     if args.arm in TSS_ARMS:
         opts.update(cells=args.cells, tss_time_scale=getattr(args, "tss_time_scale", 1.0))
     if args.arm in TSS_ARMS or args.arm in TRANSPORT_ARMS:
@@ -552,6 +577,41 @@ def model_options(args):
     opts.update(scan_unroll=getattr(args, "scan_unroll", 1),
                 fused_frontend=getattr(args, "fused_frontend", False))
     return opts
+
+
+def tick_hz(args):
+    """Learner ticks per second: 16 kHz on the raw waveform (with or without the
+    front end, which emits one frame per sample), 100 Hz on MFCC frames."""
+    return 16000.0 if getattr(args, "input_kind", "mfcc") == "raw" else 100.0
+
+
+def formation_definition(args, params, model):
+    return dict(name=args.formation,
+                parameter="delta, log clock gain (init 0); trained in the steering group",
+                clock="c = beta e^delta (1 + .52 (X cos alpha + Y sin alpha)) / 1.52; "
+                      "c' = c'' = c",
+                orientation="phi = K (alpha + delta) + chi",
+                alpha=list(model.formation_alpha),
+                alpha_source="the steering formation's initial theta (same flags and seed)",
+                bounds=[list(b) for b in model.formation_bounds],
+                bounds_rule="beta e^delta in [12 x 1.52 / T, 1]: c <= 1 on |(X, Y)| <= 1, "
+                            "nominal memory <= T; projected after every update",
+                tick_hz=tick_hz(args), initial=TM.formation_record(params, model, tick_hz(args)))
+
+
+def original_steering(args):
+    """The ORIGINAL learner's initial steering angles for this run (same flags,
+    formation steering, the runner's init key PRNGKey(seed)): the frozen alpha of
+    formation log_clock_gain. The steering initialiser draws from its own key,
+    independent of the input length, so a 2-tick dummy suffices."""
+    import argparse
+    a = argparse.Namespace(**dict(vars(args), formation="steering"))
+    m = build_model(a.arm, a.d_model, a.ssm_size, a.n_layers, training=True,
+                    **model_options(a))
+    n_in = input_shape(a)[1]
+    p = m.init({"params": jax.random.PRNGKey(a.seed), "dropout": jax.random.PRNGKey(a.seed + 1)},
+               jnp.zeros((2, 2, n_in)), jnp.ones((2, 2)), None)["params"]
+    return tuple(float(v) for v in onp.asarray(p["steering"]))
 
 
 def frontend_constants(args):
@@ -878,6 +938,12 @@ def main(argv=None):
                     help="EXECUTION option, transport with --frontend, reverse mode: run "
                          "the front end inside the line scan (s5/transport/fused.py), one "
                          "scan instead of two (same model and gradients)")
+    ap.add_argument("--formation", default="steering", choices=list(TL.FORMATIONS),
+                    help="transport only: the per-line trainable parameter. steering = "
+                         "the original angle; log_clock_gain = a log clock gain delta "
+                         "(init 0) on the frozen initial angle, phi = K (alpha + delta) + "
+                         "chi (s5/transport/line.py). A new initial representation: "
+                         "never resumed from a steering checkpoint")
     ap.add_argument("--expect_input", default=None, choices=["mfcc", "raw"],
                     help="refuse a cache whose manifest records another input "
                          "(mfcc: 161 x 20 MFCC frames; raw: 16000 x 1 waveform samples)")
@@ -928,6 +994,14 @@ def main(argv=None):
     if args.fused_frontend and (args.arm not in TRANSPORT_ARMS or args.frontend == "none"
                                 or args.grad_impl != "reverse"):
         ap.error("--fused_frontend = transport arm, --frontend, --grad_impl reverse")
+    if args.formation != "steering":
+        if args.arm not in TRANSPORT_ARMS or args.representation != "polarized":
+            ap.error("--formation log_clock_gain = the polarized transport arm")
+        if args.grad_impl != "reverse" or args.fused_frontend or args.learning == "hybrid":
+            ap.error("--formation log_clock_gain: --grad_impl reverse, unfused, no hybrid")
+        if args.init_from:
+            ap.error("--formation log_clock_gain changes the initial representation: "
+                     "no --init_from")
     process_start = time.time()
 
     backend = require_gpu(args.allow_cpu)
@@ -1035,6 +1109,8 @@ def main(argv=None):
                                              "clock, c = beta c_original (None = 1)"),
                               reference="transport_tss_cpu/transport_step.hpp; "
                                         "transport_full.cpp sha256 e376a932")
+        if args.formation != "steering":
+            arm_definition["formation"] = formation_definition(args, state.params, model)
     frontend_info = (FE.describe(args.frontend_stats["mean"], args.frontend_stats["std"])
                      if args.frontend != "none" else None)
     meta_extra = dict(arm=args.arm, arm_definition=arm_definition, frontend=frontend_info,
@@ -1132,6 +1208,9 @@ def main(argv=None):
                    peak_memory_bytes=peak_memory_bytes(),
                    params=n_params, state_counts=counts,
                    executed_storage=storage, backend=backend)
+        fr = TM.formation_record(state.params, model, tick_hz(args))
+        if fr is not None:
+            rec["formation"] = fr
         append_metrics(run_dir, rec)
         print(f"[RESULT] {json.dumps(rec)}")
         return rec
@@ -1161,6 +1240,10 @@ def main(argv=None):
         if improved:
             best = dict(accuracy=val["accuracy"],
                         cross_entropy=val["cross_entropy"], epoch=epoch)
+            fr = TM.formation_record(state.params, model, tick_hz(args))
+            if fr is not None:          # the learned memory durations of the best epoch
+                best["memory_ms"] = fr["memory_ms"]
+                best["memory_ms_median"] = fr["memory_ms_median"]
             since_improved = 0
         else:
             since_improved += 1
@@ -1178,6 +1261,9 @@ def main(argv=None):
                    wall_since_start_s=time.time() - process_start,
                    best_val_accuracy=best["accuracy"],
                    since_improved=since_improved)
+        fr = TM.formation_record(state.params, model, tick_hz(args))
+        if fr is not None:              # learned memory durations alongside accuracy
+            rec["formation"] = fr
         append_metrics(run_dir, rec)
         print(f"  epoch {epoch:>3}  train {rec['train_loss']:.4f}/"
               f"{rec['train_acc']:.4f}  val {val['accuracy']:.4f}  "
