@@ -18,7 +18,7 @@ split, causal LayerNorm, per_step objective):
         for BOTH rules. Gradient implementation: reverse mode (parallel scan;
         accelerated) unless :streaming (spatial per_step only: the genuinely
         streaming engine, profiled for its costs). Name raw-<family>-<rule>-L<n>-<obj>[-streaming].
-    raw:transport:<full|online|current|conventional|conventional_online>:<lines>:<per_step|pooled>:fe[:beta=<b>][:streaming]
+    raw:transport:<full|online|current|conventional|conventional_online>:<lines>:<per_step|pooled>:fe[:beta=<b>][:unroll=<k>][:streaming]
         conventional = the matched two-payload comparator (no polarisation;
         theta steers the clock only), trained with full BPTT;
         conventional_online = the same comparator trained with its exact
@@ -27,7 +27,10 @@ split, causal LayerNorm, per_step objective):
         transport on the raw waveform behind the fixed acoustic front end (fe is
         required: docs/RAW_AUDIO_CAMPAIGN.md). beta defaults to 1/200 (the
         MFCC-selected 1/2 at 160 frames/s in physical time). Disc map.
-        Name raw-transport-<rule>-U<lines>-<obj>-fe-b<beta>[-streaming].
+        unroll=k: EXECUTION option of the reverse-mode path (--scan_unroll k:
+        lax.scan unrolling; same model and gradients, float32 rounding of the
+        front end differs ~1e-6); not with :streaming.
+        Name raw-transport-<rule>-U<lines>-<obj>-fe-b<beta>[-u<k>][-streaming].
     :fe on raw:tss / raw:<s5> arms: the same fixed front end before the learner
         (--frontend envelope20; name suffix -fe). Streaming with fe: pooled only.
     raw:tss:<rtrl|spatial>:<cells>:<per_step|pooled>[:fe][:streaming]
@@ -97,9 +100,13 @@ def parse(spec, n_layers=2, width=64):
                     + (FRONTEND if fe else []) + (STREAMING if streaming else []))
     m = re.fullmatch(r"raw:transport:(full|online|current|conventional|conventional_online)"
                      r":([1-9]\d*):(per_step|pooled):fe"
-                     r"(?::beta=([0-9/.]+(?:,[0-9/.]+)*))?(:streaming)?", spec)
+                     r"(?::beta=([0-9/.]+(?:,[0-9/.]+)*))?(?::unroll=([1-9]\d*))?(:streaming)?",
+                     spec)
     if m:
-        rule, lines, obj, beta, streaming = m.groups()
+        rule, lines, obj, beta, unroll, streaming = m.groups()
+        if unroll and streaming:
+            raise ValueError(f"{spec!r}: unroll is an execution option of the reverse-mode "
+                             "(accelerated) path; the stream has its own sweep")
         beta = beta or RAW_TRANSPORT_BETA
         from s5.transport.line import parse_clock_scale
         parse_clock_scale(beta, int(lines))                      # ValueError on a bad spec
@@ -112,6 +119,7 @@ def parse(spec, n_layers=2, width=64):
         conv = rule.startswith("conventional")
         return dict(name=f"raw-transport-{rule}-U{lines}-{obj}-fe-b"
                     + "-".join(v.replace("/", "_") for v in beta.split(","))
+                    + (f"-u{unroll}" if unroll else "")
                     + ("-streaming" if streaming else ""),
                     input="raw",
                     flags=["--arm", "transport",
@@ -120,6 +128,7 @@ def parse(spec, n_layers=2, width=64):
                            "--lines", lines, "--input_map", "disc", "--clock_scale", beta]
                     + (["--representation", "conventional"] if conv else [])
                     + ["--objective", RAW_OBJECTIVE[obj]] + RAW_COMMON + FRONTEND
+                    + (["--scan_unroll", unroll] if unroll else [])
                     + (STREAMING if streaming else []))
     m = re.fullmatch(r"raw:tss:(rtrl|spatial):([1-9]\d*):(per_step|pooled)(:fe)?(:streaming)?", spec)
     if m:

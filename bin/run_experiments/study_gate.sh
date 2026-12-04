@@ -132,8 +132,11 @@ section_raw() {
 section_rawcampaign() {   # raw-waveform TSS / transport campaign (docs/RAW_AUDIO_CAMPAIGN.md)
   [[ " $GATE_SECTIONS " == *" raw "* ]] || always_step raw-dataset "$PY" -m experiments.raw_audio.prepare_cache \
     --verify_only --data_root "$DATA_ROOT" --out_root "$CACHE_ROOT" --mfcc_cache "$DISJOINT"
+  # RAWCAMPAIGN_X32_SKIP=memory,runtime drops the profiling-only sections (they
+  # record costs and fail nothing); default: every section, as before
   gate_step raw-campaign-check-x32 env JAX_ENABLE_X64=0 "$PY" -u -m experiments.raw_audio.campaign_check \
-    --require_gpu --cache "$RAW_DISJOINT" --state "$ROOT/probe/raw_campaign_state.npz" --out "$ROOT/probe/raw_campaign_check_x32.json"
+    --require_gpu --cache "$RAW_DISJOINT" --state "$ROOT/probe/raw_campaign_state.npz" --out "$ROOT/probe/raw_campaign_check_x32.json" \
+    ${RAWCAMPAIGN_X32_SKIP:+--skip "$RAWCAMPAIGN_X32_SKIP"}
   gate_step raw-campaign-check-x64 env JAX_ENABLE_X64=1 "$PY" -u -m experiments.raw_audio.campaign_check \
     --require_gpu --cache "$RAW_DISJOINT" --state "$ROOT/probe/raw_campaign_state.npz" --out "$ROOT/probe/raw_campaign_check_x64.json" \
     --skip memory,runtime

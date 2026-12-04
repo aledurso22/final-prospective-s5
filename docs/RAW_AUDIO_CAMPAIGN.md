@@ -257,6 +257,8 @@ Two EXECUTION options change neither the model, its initialization, the objectiv
 
 Parity (`tests/test_transport_accel.py`, float64 and float32): every rule (polarized online/current/full, conventional online/full) has bit-identical initial parameters, and training loss, logits, gradients and evaluation logits within the existing tolerances. On the CPU, fusion without unrolling is bitwise identical to the original. Unrolling lets XLA fuse consecutive front-end samples, which changes the float32 rounding of the IIR filters (about 1e-6 relative).
 
+**Adopted for raw-c2 (RTX 4090 benchmark at aad99c1, T = 16000, batch 32):** unroll 8 on both transport arms (`:unroll=8` → `--scan_unroll 8`, name suffix `-u8`). Measured: full BPTT 0.2552 s/step (3.88×), conventional online 0.0914 s/step (6.06×), online 3.09×, current 3.31×; largest relative gradient discrepancy 1.08e-6; PASS. The fused front end is not used. raw-c1's specs are unchanged.
+
 GPU measurement: `experiments/raw_audio/accel_benchmark.py` (T = 16000, batch 32, the runner's own loss and gradient). It reports compile time, steady-state step and evaluation time, XLA temporary memory, and forward and gradient parity against the original program.
 
 ## 6. Four-GPU groups (`bin/run_experiments/study_common.sh`)

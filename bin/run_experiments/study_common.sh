@@ -54,7 +54,9 @@ group_arms() {   # group_arms NAME -> its arms (empty for an unknown name)
     #   conventional two-payload comparator at 20 lines (parameter-matched) trained
     #   with its exact forward-tangent rule (gradient validated equal to its BPTT),
     #   TSS-170 behind the front end
-    raw-c2)               echo "raw:transport:full:20:pooled:fe raw:transport:conventional_online:20:pooled:fe raw:tss:rtrl:170:pooled:fe raw:tss:spatial:170:pooled:fe";;
+    #   (transport arms: scan unroll 8, an execution option; RTX 4090 benchmark at
+    #   aad99c1: 3.9x / 6.1x, gradient rel <= 1.1e-6; TSS with MFCC physical time)
+    raw-c2)               echo "raw:transport:full:20:pooled:fe:unroll=8 raw:transport:conventional_online:20:pooled:fe:unroll=8 raw:tss:rtrl:170:pooled:fe raw:tss:spatial:170:pooled:fe";;
     # raw-c3: alpha-P S5 64/64/2 behind the identical front end (preprocessing vs
     #   learning-rule benefit; compare with raw-pilot's pooled arms)
     raw-c3)               echo "raw:alpha_p_s5:full:pooled:fe raw:alpha_p_s5:spatial:pooled:fe";;
@@ -73,7 +75,8 @@ group_profile_extra() {   # arms PROFILED (not trained) with a group: costs of o
 }
 # every raw-campaign arm and its streaming profile, integrated by the gate
 # section "rawcampaign" (docs/RAW_AUDIO_CAMPAIGN.md)
-RAW_CAMPAIGN_ARMS="$(for g in raw-c1 raw-c2 raw-c3; do group_arms $g; group_profile_extra $g; done | xargs)"
+# (override, e.g. RAW_CAMPAIGN_ARMS="$(group_arms raw-c2)", to integrate one group only)
+: "${RAW_CAMPAIGN_ARMS:=$(for g in raw-c1 raw-c2 raw-c3; do group_arms $g; group_profile_extra $g; done | xargs)}"
 arm_cache() {   # arm_cache SPEC -> the cache its runner reads
   case "$1" in raw:*) echo "$RAW_DISJOINT";; *) echo "$DISJOINT";; esac
 }

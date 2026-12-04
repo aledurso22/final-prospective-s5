@@ -149,3 +149,30 @@ def test_runner_refuses_bad_execution_flags(tmp_path, extra):
         RB.main(["--mode", "integration", "--data_cache", str(tmp_path / "c"), "--outdir",
                  str(tmp_path / "r"), "--batch", "4", "--allow_cpu"]
                 + _small("raw:transport:online:20:pooled:fe") + extra)
+
+
+def test_grammar_unroll_is_an_execution_option_of_the_reverse_path():
+    from experiments.transport import arms as AR
+    for spec in ("raw:transport:full:20:pooled:fe:unroll=8",
+                 "raw:transport:conventional_online:20:pooled:fe:unroll=8"):
+        p, base = AR.parse(spec), AR.parse(spec.replace(":unroll=8", ""))
+        assert p["flags"] == base["flags"] + ["--scan_unroll", "8"]
+        assert p["name"] == base["name"] + "-u8"
+    assert "--scan_unroll" not in AR.parse("raw:transport:online:20:pooled:fe")["flags"]   # raw-c1
+    with pytest.raises(ValueError, match="execution option"):
+        AR.parse("raw:transport:online:20:pooled:fe:unroll=8:streaming")
+
+
+@pytest.mark.parametrize("spec", ["raw:transport:full:20:pooled:fe:unroll=8",
+                                  "raw:transport:conventional_online:20:pooled:fe:unroll=8"])
+def test_runner_executes_the_raw_c2_unrolled_arms(tmp_path, spec):
+    _small_raw_cache(tmp_path / "c", T=40)
+    base = ["--mode", "integration", "--data_cache", str(tmp_path / "c"), "--batch", "4",
+            "--allow_cpu"]
+    r0 = RB.main(base + ["--outdir", str(tmp_path / "a")] + _small(spec.replace(":unroll=8", "")))
+    r1 = RB.main(base + ["--outdir", str(tmp_path / "b")] + _small(spec))
+    assert onp.isfinite(r1["loss"]) and r1["grad_norm"] > 0
+    assert abs(r1["loss"] - r0["loss"]) <= F32 * abs(r0["loss"])       # float32 front end
+    assert abs(r1["grad_norm"] - r0["grad_norm"]) <= F32 * r0["grad_norm"]
+    cfg = json.load(open(next((tmp_path / "b").rglob("config.json"))))
+    assert cfg["config"]["scan_unroll"] == 8 and not cfg["config"]["fused_frontend"]
