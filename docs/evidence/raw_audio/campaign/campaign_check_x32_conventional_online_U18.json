@@ -1,0 +1,139 @@
+{
+  "backend": "cpu",
+  "x64": false,
+  "tolerances": {
+    "equal": 0.003,
+    "finite_differences": 1e-06,
+    "float32_vs_float64": 0.003
+  },
+  "frontend": {
+    "name": "envelope20",
+    "fs": 16000.0,
+    "bands": 20,
+    "f_lo": 100.0,
+    "f_hi": 7000.0,
+    "tau_s": 0.01,
+    "floor": 0.001,
+    "centres_hz": [
+      99.99999999999996,
+      201.2554844777668,
+      315.32681037656766,
+      443.83607048649895,
+      588.6106648368182,
+      751.7092863009046,
+      935.4511951824936,
+      1142.4491990674264,
+      1375.646806913983,
+      1638.3600857124895,
+      1934.3248149153521,
+      2267.7496091729236,
+      2643.375764779808,
+      3066.5446808473125,
+      3543.2738139302496,
+      4080.3422461819105,
+      4685.387083815268,
+      5367.012056655294,
+      6134.909863066651,
+      7000.000000000001
+    ],
+    "Q": [
+      1.04638094404226,
+      1.869302611465867,
+      2.5997695492846806,
+      3.2481689879784357,
+      3.823721159242697,
+      4.334610407565231,
+      4.788101571499569,
+      5.190643289575989,
+      5.54795969985862,
+      5.865131837115287,
+      6.1466698850666575,
+      6.3965773111408515,
+      6.618407795728918,
+      6.8153157654743595,
+      6.9901012491794905,
+      7.1452496941791015,
+      7.28296730936968,
+      7.4052124374714925,
+      7.513723402637071,
+      7.610043229398251
+    ],
+    "k": 0.006230509376605298,
+    "trainable_parameters": 0,
+    "fixed_constants": 141,
+    "streaming_state_per_sequence": 60,
+    "flops_per_sample": 320,
+    "definition": "20 RBJ band-pass biquads (DF2T) -> |.| -> one-pole low-pass (tau 10 ms) -> log(. + 1e-3) -> training-split standardisation"
+  },
+  "transport": {
+    "lines": 20,
+    "beta": "1/200",
+    "input_map": "disc"
+  },
+  "test_array_absent": true,
+  "params": {
+    "counts": {
+      "tss/raw/218": 48922,
+      "tss/fe/170": 48854,
+      "transport/fe": 50974,
+      "transport/fe/conventional": 50974,
+      "transport/fe/conventional/U16": 44634,
+      "transport/fe/conventional/U18": 47804
+    },
+    "expected": {
+      "tss/raw/218": 48922,
+      "tss/fe/170": 48854,
+      "transport/fe": 50974,
+      "transport/fe/conventional": 50974,
+      "transport/fe/conventional/U16": 44634,
+      "transport/fe/conventional/U18": 47804
+    },
+    "ok": true
+  },
+  "memory": {
+    "raw:transport:conventional_online:18:pooled:fe:streaming": {
+      "161": {
+        "temp_bytes": 572904,
+        "compile_s": 0.2285020351409912
+      },
+      "logical_storage_per_sequence": {
+        "recurrent": 468,
+        "credit": 432,
+        "total": 2548,
+        "time_indexed": 0,
+        "pooled_objective": {
+          "jacobian_accumulators": 1152,
+          "feature_sum": 432,
+          "projection_sum": 64,
+          "total": 1648
+        },
+        "implementation": "streaming",
+        "input_held": 16000,
+        "input_required_online": 1,
+        "frontend_state": 60,
+        "frontend_output_buffer": 0,
+        "frontend": "envelope20"
+      },
+      "1600": {
+        "temp_bytes": 757096,
+        "compile_s": 0.18587613105773926
+      },
+      "16000": {
+        "temp_bytes": 4244072,
+        "compile_s": 0.18826889991760254
+      },
+      "temp_bytes_per_step_per_sequence": 7.567222222222222
+    }
+  },
+  "runtime": {
+    "raw:transport:conventional_online:18:pooled:fe:streaming": {
+      "step_s": 1.7147819995880127,
+      "projected_epoch_s": 1647.9055016040802,
+      "temp_bytes": 4244072,
+      "finite": true,
+      "peak_memory_bytes": null
+    }
+  },
+  "failures": [],
+  "passed": true
+}

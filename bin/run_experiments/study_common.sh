@@ -51,8 +51,10 @@ group_arms() {   # group_arms NAME -> its arms (empty for an unknown name)
     #   prospective RTRL / spatial-only on the raw sample
     raw-c1)               echo "raw:transport:online:20:pooled:fe raw:transport:current:20:pooled:fe raw:tss:rtrl:218:pooled raw:tss:spatial:218:pooled";;
     # raw-c2: full BPTT on the polarized lines (exactness control), the
-    #   conventional two-payload comparator (full BPTT), TSS-170 behind the front end
-    raw-c2)               echo "raw:transport:full:20:pooled:fe raw:transport:conventional:20:pooled:fe raw:tss:rtrl:170:pooled:fe raw:tss:spatial:170:pooled:fe";;
+    #   conventional two-payload comparator at 20 lines (parameter-matched) trained
+    #   with its exact forward-tangent rule (gradient validated equal to its BPTT),
+    #   TSS-170 behind the front end
+    raw-c2)               echo "raw:transport:full:20:pooled:fe raw:transport:conventional_online:20:pooled:fe raw:tss:rtrl:170:pooled:fe raw:tss:spatial:170:pooled:fe";;
     # raw-c3: alpha-P S5 64/64/2 behind the identical front end (preprocessing vs
     #   learning-rule benefit; compare with raw-pilot's pooled arms)
     raw-c3)               echo "raw:alpha_p_s5:full:pooled:fe raw:alpha_p_s5:spatial:pooled:fe";;
@@ -63,10 +65,10 @@ group_profile_extra() {   # arms PROFILED (not trained) with a group: costs of o
     raw-pilot) echo "raw:alpha_p_s5:spatial:per_step:streaming";;   # the genuinely streaming engine
     # genuinely streaming execution of the same gradients (front end per tick)
     raw-c1) echo "raw:transport:online:20:pooled:fe:streaming raw:transport:current:20:pooled:fe:streaming raw:tss:rtrl:218:pooled:streaming raw:tss:spatial:218:pooled:streaming";;
-    # + the conventional comparator's exact streaming differentiation (its tangent
-    #   rule) at U20 (parameter-matched) and U16 (persistent-state-matched to
-    #   polarized online U20: 800 reals per sequence each)
-    raw-c2) echo "raw:tss:rtrl:170:pooled:fe:streaming raw:tss:spatial:170:pooled:fe:streaming raw:transport:conventional_online:20:pooled:fe:streaming raw:transport:conventional_online:16:pooled:fe:streaming";;
+    # + the conventional comparator's exact stream at U20 (equal parameters),
+    #   U16 (equal recurrent + credit storage, 800 reals, as polarized online U20)
+    #   and U18 (total persistent storage incl. pooled accumulators: 2,548 vs 2,624)
+    raw-c2) echo "raw:tss:rtrl:170:pooled:fe:streaming raw:tss:spatial:170:pooled:fe:streaming raw:transport:conventional_online:20:pooled:fe:streaming raw:transport:conventional_online:16:pooled:fe:streaming raw:transport:conventional_online:18:pooled:fe:streaming";;
   esac
 }
 # every raw-campaign arm and its streaming profile, integrated by the gate

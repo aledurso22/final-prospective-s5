@@ -133,6 +133,7 @@ Approved 2026-12-04 as a forward representation control. To compare it with the 
 | polarized current-write-only | 20 | 480 | 0 | 80 | 560 | 1,824 | 2,384 | 50,974 |
 | conventional exact online | 20 | 480 (two payloads) | 480 (S) | 40 (payload) | 1,000 | 1,824 | 2,824 | 50,974 |
 | conventional exact online | 16 | 384 | 384 | 32 | **800** | 1,472 | 2,272 | 44,634 |
+| conventional exact online | 18 | 432 | 432 | 36 | 900 | 1,648 | **2,548** | 47,804 |
 
 The conventional line needs a full 24-real tangent. The polarized line's first sensitivity l = h_θ/K is already part of its forward features, so its credit register w needs only 12 reals.
 
@@ -140,7 +141,17 @@ The two budgets cannot both be matched at one line count:
 - **U20** matches the parameters, with 25 % more recurrent state.
 - **U16** matches the recurrent state (800 reals), with 12 % fewer parameters (44,634).
 
-Both are prepared; raw-c2 profiles both streams (§6).
+Total persistent storage of the conventional stream is 138 U + 64 reals. Polarized online U20 totals 2,624. U18 (2,548, −76) is the largest conventional size within that budget; U19 (2,686, +62) is marginally closer in absolute terms but exceeds it.
+
+**Three comparisons, reported separately** (conventional = `conventional_online`, the exact forward-tangent rule, whose gradient equals its BPTT; against polarized exact online U20):
+
+| comparison | matched quantity | conventional lines | conventional value | polarized online U20 | unmatched quantities |
+|---|---|---|---|---|---|
+| equal parameters | trainable parameters | 20 (raw-c2, trained) | 50,974 | 50,974 | recurrent + credit 1,000 vs 800; total 2,824 vs 2,624 |
+| equal recurrent storage | recurrent + credit reals per sequence | 16 (later) | 800 | 800 | params 44,634; total 2,272 |
+| equal total storage | recurrent + credit + pooled accumulators | 18 (later) | 2,548 | 2,624 | params 47,804; recurrent + credit 900 |
+
+All three exclude the shared input-side buffers (front end 60, input sample 1 online / clip 16,000 held), which are identical for every transport arm.
 
 ## 4. Validation at T = 16000 (`experiments/raw_audio/campaign_check.py`)
 
@@ -177,7 +188,7 @@ Pre-existing float64 failure, fixed in 64fc98a: `s5/rawat_s5.py::diagonal_scan_d
 
 ## 5. Memory, storage and runtime
 
-XLA plan of the runner's compiled training step (batch 32) on the CPU backend, every executed implementation, front end included (`campaign_check.py`; `docs/evidence/raw_audio/campaign/campaign_check_x32_memory.json`, `_runtime.json`; the three conventional_online rows: `campaign_check_x32_conventional_online.json`). Logical storage is per sequence in real scalars, from `rawat_benchmark.executed_storage`:
+XLA plan of the runner's compiled training step (batch 32) on the CPU backend, every executed implementation, front end included (`campaign_check.py`; `docs/evidence/raw_audio/campaign/campaign_check_x32_memory.json`, `_runtime.json`; the conventional_online rows: `campaign_check_x32_conventional_online.json`, `_U18.json`). Logical storage is per sequence in real scalars, from `rawat_benchmark.executed_storage`:
 - **state**: the recurrent state for the accelerated path; the stream's whole persistent state for the streaming path (recurrent + credit + pooled accumulators: Jacobian, feature sum, projection sum).
 - **time-indexed**: the lower bound reverse mode must keep.
 - **input held**: the clip the step receives (16,000).
@@ -204,6 +215,7 @@ XLA plan of the runner's compiled training step (batch 32) on the CPU backend, e
 | `raw:transport:conventional_online:20:pooled:fe` | accelerated | 66.1 MiB | 656.8 MiB | 6.41 GiB | 13452 | 520 | 7,680,000 | 16,000 | 0 | 320,000 | 1.29 |
 | `raw:transport:conventional_online:20:pooled:fe:streaming` | streaming | 0.6 MiB | 0.8 MiB | 4.1 MiB | 7 | 2,824 | 0 | 16,000 | 60 | 0 | 2.04 |
 | `raw:transport:conventional_online:16:pooled:fe:streaming` | streaming | 0.5 MiB | 0.7 MiB | 4.0 MiB | 8 | 2,272 | 0 | 16,000 | 60 | 0 | 1.83 |
+| `raw:transport:conventional_online:18:pooled:fe:streaming` | streaming | 0.5 MiB | 0.7 MiB | 4.0 MiB | 8 | 2,548 | 0 | 16,000 | 60 | 0 | 1.71 |
 | `raw:alpha_p_s5:full:pooled:fe` | accelerated | 58.8 MiB | 604.5 MiB | 5.91 GiB | 12401 | 256 | 4,096,000 | 16,000 | 0 | 320,000 | 1.02 |
 | `raw:alpha_p_s5:spatial:pooled:fe` | accelerated | 48.4 MiB | 480.7 MiB | 4.69 GiB | 9844 | 256 | 4,096,000 | 16,000 | 0 | 320,000 | 0.76 |
 
@@ -222,7 +234,8 @@ Notes:
 
 Pooled objective, one seed per group, one arm per GPU, training with the accelerated implementation (§5):
 - **`raw-c1`** (first): transport exact online (fe), transport current-write-only (fe), TSS-218 rtrl (raw), TSS-218 spatial (raw). Profiled with it: the four genuinely streaming engines.
-- **`raw-c2`**: transport full BPTT (fe, exactness control), conventional two-payload transport (fe, full BPTT), TSS-170 rtrl (fe), TSS-170 spatial (fe). Profiled: the two TSS-170 streams, and the conventional comparator's exact stream at U20 (parameter-matched) and U16 (state-matched, §3.5).
+- **`raw-c2`**: transport full BPTT (fe, polarized exactness control), conventional two-payload transport U20 trained with `conventional_online` (fe; equal-parameter comparison; its gradient equals conventional BPTT, so it replaces the BPTT arm), TSS-170 rtrl (fe), TSS-170 spatial (fe). Profiled: the two TSS-170 streams, and the conventional exact stream at U20, U16 and U18 (§3.5).
+- **Later, storage-matched:** conventional_online U16 (equal recurrent storage) and U18 (equal total storage).
 - **`raw-c3`**: αP-S5 64/64/2 full and spatial behind the front end. Compare with the raw-pilot pooled arms to separate the front-end benefit from the learning-rule benefit.
 
 Seeds 0, then 1 and 2.
@@ -243,3 +256,5 @@ Regression of c8cab1f (CPU, before commit):
 - Bit-identical to 64fc98a (loss, gradient norm, compiled temp bytes; integration step): alpha_p_s5 full/spatial, native_s5 full, tss rtrl:177 / spatial:109, transport online:20, full:12, current:12, online:20 β = 1/2, raw tss rtrl:218 pooled, raw tss spatial:218 pooled streaming, raw αP-S5 full pooled and spatial per_step.
 
 Regression of the conventional exact-streaming commit (CPU): `tests/test_raw_campaign.py`, `test_transport_core.py`, `test_pooled_online.py`, `test_streaming_training.py` pass in float64 (77 passed, 11 skipped) and float32 (84 passed, 4 skipped). Integration steps are bit-identical to c8cab1f for every raw-c1 arm, their streaming profiles, transport full and conventional (raw, fe), raw TSS-218 rtrl, and MFCC transport online:20 / full:12 / current:12.
+
+raw-c2 update (CPU): the conventional_online U20 integration step on the raw cache gives loss 2.05604 and gradient norm 0.792480, identical to conventional BPTT's, with 6.89 GB compiled temp instead of 9.26 GB.

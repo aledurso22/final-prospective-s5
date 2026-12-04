@@ -65,7 +65,8 @@ LS = 0.1
 LINES, BETA = 20, "1/200"
 CELLS_RAW, CELLS_FE = 218, 170
 PARAMS = {"tss/raw/218": 48922, "tss/fe/170": 48854, "transport/fe": 50974,
-          "transport/fe/conventional": 50974, "transport/fe/conventional/U16": 44634}
+          "transport/fe/conventional": 50974, "transport/fe/conventional/U16": 44634,
+          "transport/fe/conventional/U18": 47804}
 
 
 class sequential:
@@ -139,7 +140,9 @@ def section_params(fc):
               "transport/fe": tr_model("online", fc, [1.0] * LINES),
               "transport/fe/conventional": tr_model("full", fc, [1.0] * LINES, "conventional"),
               "transport/fe/conventional/U16": tr_model("online", fc, [1.0] * 16, "conventional",
-                                                        16)}
+                                                        16),
+              "transport/fe/conventional/U18": tr_model("online", fc, [1.0] * 18, "conventional",
+                                                        18)}
     out = {k: sum(int(v.size) for v in jax.tree_util.tree_leaves(init_params(m)))
            for k, m in models.items()}
     return dict(counts=out, expected=PARAMS, ok=out == PARAMS)
@@ -317,6 +320,7 @@ EXECUTED = [
     "raw:transport:conventional_online:20:pooled:fe",
     "raw:transport:conventional_online:20:pooled:fe:streaming",
     "raw:transport:conventional_online:16:pooled:fe:streaming",
+    "raw:transport:conventional_online:18:pooled:fe:streaming",
     "raw:alpha_p_s5:full:pooled:fe", "raw:alpha_p_s5:spatial:pooled:fe",
 ]
 
