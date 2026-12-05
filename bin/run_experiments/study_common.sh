@@ -60,6 +60,15 @@ group_arms() {   # group_arms NAME -> its arms (empty for an unknown name)
     # raw-c3: alpha-P S5 64/64/2 behind the identical front end (preprocessing vs
     #   learning-rule benefit; compare with raw-pilot's pooled arms)
     raw-c3)               echo "raw:alpha_p_s5:full:pooled:fe raw:alpha_p_s5:spatial:pooled:fe";;
+    # raw-c4: THE matched comparison at equal total persistent STREAMING storage
+    #   (recurrent + credit + pooled derivative accumulators; docs/RAW_AUDIO_CAMPAIGN.md
+    #   section 3.5): the reference polarized exact online U20 (original steering
+    #   formation; 2,624 reals) vs the conventional comparator with its exact
+    #   tangent rule at U18 (2,548, the largest size within the budget). Same front
+    #   end, objective and protocol; scan unroll 8 (execution only). Trained with the
+    #   accelerated reverse-mode implementation (gradients equal to the streams);
+    #   the two genuine streams are profiled with it. Seeds 0, 1, 2.
+    raw-c4)               echo "raw:transport:online:20:pooled:fe:unroll=8 raw:transport:conventional_online:18:pooled:fe:unroll=8";;
     # raw-lcg: ONE arm, the exact online rule with the log-clock-gain formation
     #   (s5/transport/line.py; delta init 0 on the frozen initial angle), scan
     #   unroll 8. Baselines reused: raw-c1 transport online/current, raw-c2.
@@ -75,6 +84,7 @@ group_profile_extra() {   # arms PROFILED (not trained) with a group: costs of o
     # + the conventional comparator's exact stream at U20 (equal parameters),
     #   U16 (equal recurrent + credit storage, 800 reals, as polarized online U20)
     #   and U18 (total persistent storage incl. pooled accumulators: 2,548 vs 2,624)
+    raw-c4) echo "raw:transport:online:20:pooled:fe:streaming raw:transport:conventional_online:18:pooled:fe:streaming";;
     raw-c2) echo "raw:tss:rtrl:170:pooled:fe:streaming raw:tss:spatial:170:pooled:fe:streaming raw:transport:conventional_online:20:pooled:fe:streaming raw:transport:conventional_online:16:pooled:fe:streaming raw:transport:conventional_online:18:pooled:fe:streaming";;
   esac
 }

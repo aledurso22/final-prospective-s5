@@ -297,6 +297,9 @@ Pooled objective, one seed per group, one arm per GPU, training with the acceler
 - **`raw-c2`**: transport full BPTT (fe, polarized exactness control), conventional two-payload transport U20 trained with `conventional_online` (fe; equal-parameter comparison; its gradient equals conventional BPTT, so it replaces the BPTT arm), TSS-170 rtrl (fe), TSS-170 spatial (fe). Profiled: the two TSS-170 streams, and the conventional exact stream at U20, U16 and U18 (§3.5).
 - **Later, storage-matched:** conventional_online U16 (equal recurrent storage) and U18 (equal total storage).
 - **`raw-c3`**: αP-S5 64/64/2 full and spatial behind the front end. Compare with the raw-pilot pooled arms to separate the front-end benefit from the learning-rule benefit.
+- **`raw-c4`** (the matched comparison at equal total persistent streaming storage, §3.5): polarized exact online U20 (the reference: original steering formation, 2,624 reals, 50,974 parameters) vs conventional_online U18 (2,548 reals, 47,804 parameters), both fe, β = 1/200, unroll 8, seeds 0, 1, 2. Profiled with it: both genuine streams.
+  - Storage checked against the stream's actual scan carry (`pooled_online.transport_pooled_grad`, front end excluded): polarized online U20 2,584 + 40 orientation reals held as per-sequence constants = 2,624; conventional U16 2,272, U18 2,548, U19 2,686, U20 2,824. U18 is the largest conventional size within the budget whether or not the orientation is counted.
+  - U16/U18 stream vs conventional BPTT at T = 16000 (B = 2, CPU): U18 1.7e-14 (float64) / 2.0e-5 (float32); U16 5.8e-15 / 9.4e-6.
 - **`raw-lcg`** (one arm, §5.2): transport exact online U20 (fe, β = 1/200, unroll 8) with the log-clock-gain formation. Its baselines are reused: raw-c1 transport online/current and raw-c2. It is not in the default `RAW_CAMPAIGN_ARMS`; gate it with `RAW_CAMPAIGN_ARMS="$(group_arms raw-lcg)"`.
 
 Seeds 0, then 1 and 2.
